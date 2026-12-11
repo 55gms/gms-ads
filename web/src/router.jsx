@@ -2,12 +2,14 @@ import { createBrowserRouter, redirect } from 'react-router';
 import { AppShell, RouteError, ShellFallback } from './layout/AppShell.jsx';
 import { advertiseRoutes } from './advertise/routes.jsx';
 import { api, get } from './lib/api.js';
+import { Review, reviewLoader } from './pages/Review.jsx';
+import { Advertisers, advertisersLoader } from './pages/Advertisers.jsx';
 import { Analytics, analyticsLoader } from './pages/Analytics.jsx';
 import { Campaigns, campaignsLoader } from './pages/Campaigns.jsx';
 import { Creatives, creativesLoader } from './pages/Creatives.jsx';
 import { Domains, domainsLoader } from './pages/Domains.jsx';
 import { Overview, overviewLoader } from './pages/Overview.jsx';
-import { ApiKeys, AuditLog, Ingestion, Members, Settings, Sizes, auditLoader, ingestLoader, keysLoader, membersLoader, sizesLoader } from './pages/Settings.jsx';
+import { ApiKeys, AuditLog, BlockedDomains, Ingestion, Members, Pricing, Settings, Sizes, auditLoader, blockedDomainsLoader, pricingLoader, ingestLoader, keysLoader, membersLoader, sizesLoader } from './pages/Settings.jsx';
 import { SignIn } from './pages/SignIn.jsx';
 import { Snippet } from './pages/Snippet.jsx';
 import { Providers, providersLoader } from './pages/Providers.jsx';
@@ -50,6 +52,8 @@ export const router = createBrowserRouter([
           { path: 'creatives/videos', loader: videosLoader, element: <Videos /> },
           { path: 'analytics', loader: analyticsLoader, element: <Analytics /> },
           { path: 'analytics/video', loader: videoAnalyticsLoader, element: <VideoAnalytics /> },
+          { path: 'review', id: 'review', loader: reviewLoader, element: <Review /> },
+          { path: 'advertisers', loader: advertisersLoader, element: <Advertisers /> },
           { path: 'domains', loader: domainsLoader, element: <Domains /> },
           { path: 'snippet', element: <Snippet /> },
           {
@@ -61,6 +65,8 @@ export const router = createBrowserRouter([
               { path: 'sizes', loader: sizesLoader, element: <Sizes /> },
               { path: 'keys', loader: keysLoader, element: <ApiKeys /> },
               { path: 'providers', loader: providersLoader, element: <Providers /> },
+              { path: 'pricing', loader: pricingLoader, element: <Pricing /> },
+              { path: 'blocked-click-domains', loader: blockedDomainsLoader, element: <BlockedDomains /> },
               { path: 'ingestion', loader: ingestLoader, element: <Ingestion /> },
               { path: 'audit', loader: auditLoader, element: <AuditLog /> },
             ],
