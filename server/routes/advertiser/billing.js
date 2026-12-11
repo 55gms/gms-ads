@@ -20,20 +20,25 @@ function requireStripe(_req, res, next) {
 billingRouter.get(
   '/',
   asyncHandler(async (req, res) => {
+    const before = req.query.before ?? null;
+    if (before !== null && (typeof before !== 'string' || !/^[1-9][0-9]{0,17}$/.test(before))) {
+      throw new HttpError(400, 'invalid_cursor', 'Invalid ledger page');
+    }
     const [org, ledger] = await Promise.all([
       query('SELECT balance_cents, stripe_customer_id FROM advertiser_orgs WHERE id = $1', [req.org.id]),
       query(
-        `SELECT l.id, l.amount_cents, l.kind, l.reference, l.note, l.campaign_id, c.name AS campaign_name, l.created_at
+        `SELECT l.id, l.amount_cents, l.kind, l.note, l.campaign_id, c.name AS campaign_name, l.created_at
            FROM credit_ledger l LEFT JOIN campaigns c ON c.id = l.campaign_id AND c.org_id = l.org_id
-          WHERE l.org_id = $1
-          ORDER BY l.created_at DESC, l.id DESC
-          LIMIT 200`,
-        [req.org.id]
+          WHERE l.org_id = $1 AND ($2::bigint IS NULL OR l.id < $2)
+          ORDER BY l.id DESC
+          LIMIT 201`,
+        [req.org.id, before]
       ),
     ]);
     res.json({
       balanceCents: org.rows[0].balance_cents,
-      ledger: ledger.rows,
+      ledger: ledger.rows.slice(0, 200),
+      nextCursor: ledger.rows.length > 200 ? ledger.rows[199].id : null,
       hasStripeCustomer: Boolean(org.rows[0].stripe_customer_id),
     });
   })

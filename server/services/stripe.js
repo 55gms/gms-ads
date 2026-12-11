@@ -102,12 +102,12 @@ export async function createTopUpSession({ org, amountCents, user }) {
         line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: amountCents, product_data: { name: PRODUCT_NAME } } }],
         metadata: { app: APP, org_id: org.id, user_id: user.id },
         payment_intent_data: { metadata: { app: APP, org_id: org.id } },
-        success_url: `${config.publicBaseUrl}/advertise/billing?topup=success`,
-        cancel_url: `${config.publicBaseUrl}/advertise/billing?topup=cancelled`,
+        success_url: `${config.publicBaseUrl}/advertise/billing?org=${org.id}&topup=success`,
+        cancel_url: `${config.publicBaseUrl}/advertise/billing?org=${org.id}&topup=cancelled`,
         customer_update: { name: 'auto' },
         billing_address_collection: 'auto',
       },
-      { idempotencyKey }
+      { idempotencyKey: `${idempotencyKey}:${customer}` }
     );
 
   const customer = await ensureCustomer(stripe, org);
@@ -122,7 +122,7 @@ export async function createTopUpSession({ org, amountCents, user }) {
     await query('UPDATE advertiser_orgs SET stripe_customer_id = NULL WHERE id = $1 AND stripe_customer_id = $2', [org.id, customer]);
     const fresh = await query('SELECT stripe_customer_id FROM advertiser_orgs WHERE id = $1', [org.id]);
     const replacement = await ensureCustomer(stripe, { ...org, stripe_customer_id: fresh.rows[0].stripe_customer_id }, customer);
-    session = await callStripe('checkout.sessions.create', () => create(replacement, `${key}:${replacement}`));
+    session = await callStripe('checkout.sessions.create', () => create(replacement, key));
   }
   return { url: session.url };
 }
