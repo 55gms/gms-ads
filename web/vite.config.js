@@ -16,7 +16,7 @@ export default defineConfig({
     port: 3000,
     strictPort: true,
     fs: { allow: [path.resolve(root, '..')] },
-    proxy: Object.fromEntries(['/api', '/auth', '/media', '/healthz'].map((p) => [p, { target: api, changeOrigin: false }])),
+    proxy: Object.fromEntries(['/api', '/auth', '/advertise/auth', '/stripe/webhook', '/media', '/healthz'].map((p) => [p, { target: api, changeOrigin: false }])),
   },
   build: { outDir: 'dist', emptyOutDir: true, sourcemap: false },
 });

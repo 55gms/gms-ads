@@ -13,8 +13,8 @@ const ATTEMPT_TTL_SECONDS = 10 * 60;
 const ATTEMPT_PATH = '/advertise/auth';
 // Allowed clock difference between 55GMS and the ad server.
 const SKEW_SECONDS = 30;
-// Assertions are issued with exp = iat + 60; anything living much longer is rejected.
-const MAX_LIFETIME_SECONDS = 120;
+// Assertions are issued with exp = iat + 60; anything living longer is rejected.
+const MAX_LIFETIME_SECONDS = 60;
 const MAX_TOKEN_LENGTH = 4096;
 const B64URL = /^[A-Za-z0-9_-]+$/;
 
@@ -32,10 +32,11 @@ const sameString = (a, b) => {
 const isInt = (v) => Number.isSafeInteger(v);
 
 function signinUrl() {
-  if (!config.advertiser.gmsSigninUrl || !config.advertiser.gmsPublicKey) throw unavailable();
+  if (!config.advertiser.gmsSigninUrl || config.advertiser.gmsPublicKey?.asymmetricKeyType !== 'ed25519') throw unavailable();
   try {
     const url = new URL(config.advertiser.gmsSigninUrl);
-    if (url.protocol !== 'https:' && config.isProd) throw new Error('not https');
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) throw unavailable();
     return url;
   } catch {
     throw unavailable();

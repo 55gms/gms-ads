@@ -41,7 +41,7 @@ export function createApp() {
           mediaSrc: ["'self'", 'blob:', 'https:'],
           fontSrc: ["'self'"],
           // Video uploads go from the browser straight to Bunny over TUS.
-          connectSrc: ["'self'", 'https://video.bunnycdn.com'],
+          connectSrc: ["'self'", 'https://video.bunnycdn.com', ...(config.bunny.cdnHost ? [new URL('https://' + config.bunny.cdnHost).origin] : [])],
           objectSrc: ["'none'"],
           baseUri: ["'self'"],
           formAction: ["'self'"],

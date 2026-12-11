@@ -9,6 +9,7 @@ import { startSession } from './session.js';
 // Advertisers land back inside the portal, never on a staff page.
 function portalPath(raw) {
   const path = safeReturnPath(raw, '/advertise');
+  if (/^\/advertise\/auth(?:[/?#]|$)/.test(path)) return '/advertise';
   return /^\/advertise(?:[/?#]|$)/.test(path) ? path : '/advertise';
 }
 

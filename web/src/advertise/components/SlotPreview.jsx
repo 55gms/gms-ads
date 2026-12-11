@@ -15,7 +15,7 @@ function Playback({ sources, label }) {
       import('hls.js').then(({ default: Hls }) => {
         if (!active) return;
         if (!Hls.isSupported()) return setError('This browser cannot play the HLS preview.');
-        hls = new Hls();
+        hls = new Hls({ enableWorker: false });
         hls.on(Hls.Events.ERROR, (_, details) => {
           if (details.fatal) setError('The video preview could not load.');
         });
