@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { migrate } from './db/migrate.js';
 import { pool } from './db/pool.js';
 import { logger } from './logger.js';
+import { startBillingSweep, stopBillingSweep } from './services/billing.js';
 import { pruneIngestBatches } from './services/ingest.js';
 import { startVideoPoller, stopVideoPoller } from './services/video/assets.js';
 import { pruneSessions } from './services/video/sessions.js';
@@ -27,6 +28,7 @@ async function main() {
   timer.unref();
   // Catches Bunny processing changes even when no webhook arrives.
   startVideoPoller();
+  startBillingSweep();
 
   let stopping = false;
   const shutdown = (signal) => {
@@ -35,8 +37,10 @@ async function main() {
     logger.info('shutting down', { signal });
     clearInterval(timer);
     stopVideoPoller();
+    const sweep = stopBillingSweep();
     // Stop accepting connections, let in-flight requests finish, then close the pool.
     server.close(async () => {
+      await sweep;
       await pool.end().catch(() => {});
       process.exit(0);
     });
