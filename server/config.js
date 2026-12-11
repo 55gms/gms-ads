@@ -30,6 +30,17 @@ const derive = (label) => Buffer.from(crypto.hkdfSync('sha256', secret, 'gms-ads
 const port = Number(isProd ? env.PORT || 3000 : env.API_PORT || 3001);
 const publicBaseUrl = (env.PUBLIC_BASE_URL || `http://localhost:${isProd ? port : 3000}`).replace(/\/+$/, '');
 
+function gmsPublicKey() {
+  if (!env.GMS_SIGNIN_PUBLIC_KEY) return null;
+  try {
+    return crypto.createPublicKey(env.GMS_SIGNIN_PUBLIC_KEY.replace(/\\n/g, '\n'));
+  } catch (err) {
+    if (isProd) throw new Error(`GMS_SIGNIN_PUBLIC_KEY is not a valid PEM public key: ${err.message}`);
+    console.error(`GMS_SIGNIN_PUBLIC_KEY is not a valid PEM public key, ignoring it: ${err.message}`);
+    return null;
+  }
+}
+
 export const config = {
   isProd,
   port,
@@ -47,6 +58,15 @@ export const config = {
     clientId: env.AUTHOMETRY_CLIENT_ID || '',
     clientSecret: env.AUTHOMETRY_CLIENT_SECRET || '',
     providerLogout: env.AUTHOMETRY_PROVIDER_LOGOUT === 'true',
+  },
+  advertiser: {
+    // Feature flag: when false the advertiser portal, its sign-in and the Stripe webhook answer 404.
+    enabled: env.ADVERTISER_PORTAL_ENABLED === 'true',
+    gmsSigninUrl: env.GMS_SIGNIN_URL || '',
+    gmsPublicKey: gmsPublicKey(),
+    stripeSecretKey: env.STRIPE_SECRET_KEY || '',
+    stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET || '',
+    safeBrowsingKey: env.SAFE_BROWSING_API_KEY || '',
   },
   adminEmails: list(env.ADMIN_EMAILS),
   mediaDir: path.resolve(env.MEDIA_DIR || (isProd ? '/data/media' : path.join(rootDir, 'data/media'))),
