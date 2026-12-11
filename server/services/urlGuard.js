@@ -68,13 +68,13 @@ export async function resolvePublic(hostname, lookup = dns.lookup) {
   return answers[0];
 }
 
-function requestOnce(url, target, { timeoutMs, maxBytes }) {
+function requestOnce(url, target, { timeoutMs, maxBytes, allowLargeResponse }) {
   return new Promise((resolve, reject) => {
     const req = https.request(
       url,
       {
         method: 'GET',
-        headers: { accept: 'image/*', 'user-agent': '55gms-ads/1.0 (+creative check)' },
+        headers: { accept: allowLargeResponse ? '*/*' : 'image/*', 'user-agent': '55gms-ads/1.0 (+creative check)' },
         timeout: timeoutMs,
         // Pin the connection to the address that passed validation.
         lookup: (_host, options, cb) =>
@@ -90,17 +90,18 @@ function requestOnce(url, target, { timeoutMs, maxBytes }) {
           res.resume();
           return reject(new UrlGuardError(`URL responded with status ${status}`));
         }
-        if (Number(res.headers['content-length']) > maxBytes) {
+        function tooLarge() {
           res.destroy();
-          return reject(new UrlGuardError('Image is larger than 2 MB'));
+          if (allowLargeResponse) resolve({ oversized: true });
+          else reject(new UrlGuardError('Image is larger than 2 MB'));
         }
+        if (Number(res.headers['content-length']) > maxBytes) return tooLarge();
         const chunks = [];
         let size = 0;
         res.on('data', (chunk) => {
           size += chunk.length;
           if (size > maxBytes) {
-            res.destroy();
-            reject(new UrlGuardError('Image is larger than 2 MB'));
+            tooLarge();
           } else chunks.push(chunk);
         });
         res.on('end', () => resolve({ buffer: Buffer.concat(chunks) }));
@@ -115,7 +116,7 @@ function requestOnce(url, target, { timeoutMs, maxBytes }) {
 
 // Fetches a public https URL, following at most `maxRedirects` redirects and
 // re-validating every hop.
-export async function safeFetch(raw, { allowedHosts = [], maxRedirects = 3, timeoutMs = 8000, maxBytes = 2 * 1024 * 1024, lookup } = {}) {
+export async function safeFetch(raw, { allowedHosts = [], maxRedirects = 3, timeoutMs = 8000, maxBytes = 2 * 1024 * 1024, allowLargeResponse = false, lookup } = {}) {
   let current = raw;
   const deadline = Date.now() + timeoutMs * 2;
   for (let hop = 0; hop <= maxRedirects; hop++) {
@@ -123,8 +124,8 @@ export async function safeFetch(raw, { allowedHosts = [], maxRedirects = 3, time
     const target = await resolvePublic(url.hostname, lookup);
     const left = deadline - Date.now();
     if (left <= 0) throw new UrlGuardError('URL took too long to respond');
-    const result = await requestOnce(url, target, { timeoutMs: Math.min(timeoutMs, left), maxBytes });
-    if (result.buffer) return { buffer: result.buffer, finalUrl: url.toString() };
+    const result = await requestOnce(url, target, { timeoutMs: Math.min(timeoutMs, left), maxBytes, allowLargeResponse });
+    if (result.buffer || result.oversized) return { ...result, finalUrl: url.toString() };
     current = new URL(result.redirect, url).toString();
   }
   throw new UrlGuardError('URL redirects too many times');
