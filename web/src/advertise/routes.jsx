@@ -1,6 +1,9 @@
 import { RouteError, ShellFallback } from '../layout/AppShell.jsx';
 import { get } from '../lib/api.js';
 import Shell from './Shell.jsx';
+import Campaigns from './pages/Campaigns.jsx';
+import CampaignWizard from './pages/CampaignWizard.jsx';
+import Creatives from './pages/Creatives.jsx';
 import Invite from './pages/Invite.jsx';
 import Onboarding from './pages/Onboarding.jsx';
 import Policy from './pages/Policy.jsx';
@@ -24,6 +27,10 @@ export const advertiseRoutes = [
     id: 'advertise', path: '/advertise', loader: advertiserLoader, element: <Shell />,
     errorElement: <RouteError />, HydrateFallback: ShellFallback,
     children: [
+      { path: 'campaigns', element: <Campaigns /> },
+      { path: 'campaigns/new', element: <CampaignWizard /> },
+      { path: 'campaigns/:id', element: <CampaignWizard /> },
+      { path: 'creatives', element: <Creatives /> },
       { path: 'organizations/new', element: <Onboarding /> },
       { path: '*', element: <RouteError inline notFound /> },
     ],
