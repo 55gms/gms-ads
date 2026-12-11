@@ -13,6 +13,7 @@ import { authLimiter } from './middleware/rateLimit.js';
 import { advertiserRouter } from './routes/advertiser/index.js';
 import { adminRouter } from './routes/admin/index.js';
 import { mediaRouter } from './routes/media.js';
+import { stripeRouter } from './routes/stripe.js';
 import { v1Router } from './routes/v1.js';
 import { videoRouter } from './routes/video.js';
 
@@ -62,6 +63,8 @@ export function createApp() {
     }
   });
 
+  // Stripe signs the raw body: mounted before cookies and any JSON parser.
+  app.use('/stripe', requirePortal, stripeRouter);
   app.use('/media', mediaRouter);
   app.use('/api/v1', v1Router);
   app.use('/api/v1', videoRouter);
@@ -71,7 +74,7 @@ export function createApp() {
   app.use('/advertise/auth', authLimiter, requirePortal, advertiserAuthRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/advertiser', advertiserRouter);
-  app.use(['/api', '/auth', '/media', '/advertise/auth'], notFound);
+  app.use(['/api', '/auth', '/media', '/advertise/auth', '/stripe'], notFound);
 
   // Built SPA: hashed assets are immutable, index.html is always revalidated.
   if (fs.existsSync(spaDir)) {

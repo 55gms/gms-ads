@@ -3,15 +3,17 @@ import { COOKIES } from '../../auth/cookies.js';
 import { ensureCsrfCookie } from '../../auth/session.js';
 import { config } from '../../config.js';
 import { query } from '../../db/pool.js';
-import { requirePortal, requireAdvertiser } from '../../middleware/advertiser.js';
+import { loadOrg, requirePortal, requireAdvertiser } from '../../middleware/advertiser.js';
 import { asyncHandler, csrf, requireUser } from '../../middleware/auth.js';
 import { adminLimiter } from '../../middleware/rateLimit.js';
+import { TOP_UP_MAX, TOP_UP_MIN, TOP_UP_PRESETS } from '../../services/stripe.js';
+import { billingRouter } from './billing.js';
 import { orgsRouter } from './orgs.js';
 import { teamRouter } from './team.js';
 
 export { loadOrg } from '../../middleware/advertiser.js';
 
-export const TOP_UP = { presets: [2500, 5000, 10000, 25000], min: 1000, max: 500000 };
+export const TOP_UP = { presets: TOP_UP_PRESETS, min: TOP_UP_MIN, max: TOP_UP_MAX };
 
 // Kept in one place so Task 7 can swap in a cached getPricing().
 async function readPricing() {
@@ -58,5 +60,4 @@ advertiserRouter.use(express.json({ limit: '1mb' }));
 
 advertiserRouter.use(orgsRouter);
 advertiserRouter.use(teamRouter);
-// Later tasks mount one line each, e.g.:
-// advertiserRouter.use('/orgs/:orgId/billing', loadOrg('viewer'), billingRouter);
+advertiserRouter.use('/orgs/:orgId/billing', loadOrg('viewer'), billingRouter);

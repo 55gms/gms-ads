@@ -100,6 +100,19 @@ To add another domain, add `https://<domain>/auth/callback` to the redirect URIs
 
 How sign-in works: `/auth/login` creates a fresh `state`, `nonce`, and PKCE verifier, stores them in an encrypted, HTTP-only, `SameSite=Lax` cookie that lives ten minutes, and redirects to Authometry. `/auth/callback` consumes that cookie once, and `openid-client` validates the ID token's signature, issuer, audience, expiry, and nonce. Users are keyed on `(iss, sub)`. The app then issues its own session: a 15-minute access JWT and a 30-day refresh token, both HTTP-only cookies. Refresh tokens are stored hashed, rotated on every use, and the whole family is revoked if a rotated token is presented again. Sign-out is a CSRF-protected POST.
 
+## Stripe (advertiser credits)
+
+Advertisers buy credits with Stripe Checkout in the 55GMS Stripe account. Everything the ad server creates there carries `metadata.app = "gms-ads"`, and its webhook ignores anything else. Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`; without them top-ups and the webhook answer 503.
+
+In the 55GMS Stripe account, create a webhook endpoint `https://ads.lsjc.dev/stripe/webhook` for these events only, and put its signing secret in `STRIPE_WEBHOOK_SECRET`:
+
+- `checkout.session.completed`
+- `checkout.session.async_payment_succeeded`
+- `charge.refunded`
+- `charge.dispute.created`
+
+Credits are added only by the webhook, never by the success redirect. A refund issued by hand in Stripe takes the refunded amount back from the balance (which can go negative). A dispute suspends the org.
+
 ## Deploying on Coolify
 
 1. Create a Postgres database in Coolify and copy its internal connection URL.
