@@ -55,28 +55,46 @@ export async function setPricing(next) {
 
 // --- Spendable budget --------------------------------------------------------
 
-// For each paid campaign that may serve: how many impressions it can still buy
-// and the cents behind them. An org's balance is split across its campaigns in
-// proportion to their remaining budgets, so the caps together never cost more
-// than the balance. Daily budgets reset at 00:00 UTC.
+const capFor = (cents, cpm) => {
+  if (cents <= 0n) return null;
+  const impressionsLeft = Number((cents * 1000n) / BigInt(cpm));
+  return impressionsLeft > 0 ? { impressionsLeft, cents: Number(cents) } : null;
+};
+
+// For each paid campaign that may serve now: per surface (banner manifest,
+// video snapshot), how many impressions it can still buy and the cents behind
+// them; null where it cannot serve. An org's balance is split across its
+// campaigns in proportion to their remaining budgets, and a campaign on both
+// surfaces gets half on each, so every cap together never costs more than the
+// balance. Daily budgets reset at 00:00 UTC.
 export async function paidServingState() {
   const { rows } = await query(
     `SELECT c.id, c.org_id, c.budget_cents, c.daily_budget_cents, c.cpm_cents, c.spent_cents, o.balance_cents,
-            coalesce(t.spent_today, 0) AS spent_today
+            coalesce(t.spent_today, 0) AS spent_today,
+            'banner' = ANY(c.formats) AND EXISTS (
+              SELECT 1 FROM campaign_creatives cc JOIN creatives cr ON cr.id = cc.creative_id
+               WHERE cc.campaign_id = c.id AND cr.org_id = c.org_id AND cr.kind = 'image'
+                 AND cr.status = 'active' AND cr.review_status = 'approved' AND cr.size_id IS NOT NULL) AS on_banner,
+            c.formats && ARRAY['video_embedded', 'video_fullscreen', 'video_rewarded']::text[] AND EXISTS (
+              SELECT 1 FROM campaign_creatives cc JOIN creatives cr ON cr.id = cc.creative_id
+                JOIN video_assets a ON a.creative_id = cr.id
+               WHERE cc.campaign_id = c.id AND cr.org_id = c.org_id AND cr.kind = 'video'
+                 AND cr.status = 'active' AND cr.review_status = 'approved' AND a.status = 'ready') AS on_video
        FROM campaigns c
        JOIN advertiser_orgs o ON o.id = c.org_id
        LEFT JOIN (SELECT campaign_id, -sum(amount_cents) AS spent_today FROM credit_ledger
                    WHERE kind = 'spend' AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
                    GROUP BY campaign_id) t ON t.campaign_id = c.id
       WHERE c.org_id IS NOT NULL AND c.status = 'active' AND c.review_status = 'approved'
-        AND (c.ends_at IS NULL OR c.ends_at > now())
+        AND (c.starts_at IS NULL OR c.starts_at <= now()) AND (c.ends_at IS NULL OR c.ends_at > now())
         AND o.status = 'active' AND o.balance_cents > 0
         AND c.budget_cents IS NOT NULL AND c.cpm_cents IS NOT NULL AND c.spent_cents < c.budget_cents
       ORDER BY c.org_id, c.id`
   );
 
   const byOrg = new Map();
-  for (const r of rows) {
+  // A campaign with nothing it can serve takes no share of the balance.
+  for (const r of rows.filter((row) => row.on_banner || row.on_video)) {
     if (!byOrg.has(r.org_id)) byOrg.set(r.org_id, []);
     byOrg.get(r.org_id).push(r);
   }
@@ -95,8 +113,10 @@ export async function paidServingState() {
         if (dRem < cents) cents = dRem;
       }
       if (cents <= 0n) continue;
-      const impressionsLeft = Number((cents * 1000n) / BigInt(c.cpm_cents));
-      if (impressionsLeft > 0) state.set(c.id, { impressionsLeft, cents: Number(cents) });
+      const perSurface = c.on_banner && c.on_video ? cents / 2n : cents;
+      const banner = c.on_banner ? capFor(perSurface, c.cpm_cents) : null;
+      const video = c.on_video ? capFor(perSurface, c.cpm_cents) : null;
+      if (banner || video) state.set(c.id, { banner, video });
     }
   }
   return state;

@@ -48,7 +48,7 @@ const CAMPAIGN_COLUMNS = `id, name, weight, starts_at, ends_at, click_url, targe
 async function loadPaid() {
   if (!config.advertiser.enabled) return null;
   const [state, pricing] = await Promise.all([paidServingState(), getPricing()]);
-  const ids = [...state.keys()];
+  const ids = [...state].filter(([, v]) => v.video).map(([id]) => id);
   if (!ids.length) return { state, pricing, campaigns: [], creatives: [] };
   const [campaigns, creatives] = await Promise.all([
     query(
@@ -116,12 +116,12 @@ async function loadCandidates() {
     // A paid campaign's cap is the impressions its spendable cents buy; the
     // existing remainingFor + startedSince keep it inside that between reloads.
     const paidList = paid.campaigns
-      .map((c) => toCandidate(c, { total: paid.state.get(c.id).impressionsLeft, daily: null, usedTotal: 0, usedToday: 0 }, paid.creatives))
+      .map((c) => toCandidate(c, { total: paid.state.get(c.id).video.impressionsLeft, daily: null, usedTotal: 0, usedToday: 0 }, paid.creatives))
       .filter((c) => c.creatives.length > 0);
     const weights = weightsFor(
       {
         house: list.filter((c) => c.creatives.length > 0).map((c) => ({ id: c.id, weight: c.weight })),
-        paid: paidList.map((c) => ({ id: c.id, cents: paid.state.get(c.id).cents })),
+        paid: paidList.map((c) => ({ id: c.id, cents: paid.state.get(c.id).video.cents })),
       },
       paid.pricing.paidShare
     );

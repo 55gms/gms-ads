@@ -32,7 +32,7 @@ export async function touchInstance(siteKeyId, instanceId) {
 async function loadPaid() {
   if (!config.advertiser.enabled) return null;
   const [state, pricing] = await Promise.all([paidServingState(), getPricing()]);
-  const ids = [...state.keys()];
+  const ids = [...state].filter(([, v]) => v.banner).map(([id]) => id);
   if (!ids.length) return { state, pricing, campaigns: [], creatives: [] };
   const [campaigns, creatives] = await Promise.all([
     query(
@@ -108,11 +108,11 @@ export async function buildManifest({ siteKey, instances = 1 }) {
     const weights = weightsFor(
       {
         house: house.filter((c) => hasImage.has(c.id)).map((c) => ({ id: c.id, weight: c.weight })),
-        paid: paidRows.map((c) => ({ id: c.id, cents: paid.state.get(c.id).cents })),
+        paid: paidRows.map((c) => ({ id: c.id, cents: paid.state.get(c.id).banner.cents })),
       },
       paid.pricing.paidShare
     );
-    rows = [...house, ...paidRows.map((c) => ({ ...c, budget: { total: Math.floor(paid.state.get(c.id).impressionsLeft / instances), daily: null } }))]
+    rows = [...house, ...paidRows.map((c) => ({ ...c, budget: { total: Math.floor(paid.state.get(c.id).banner.impressionsLeft / instances), daily: null } }))]
       .filter((c) => weights.has(c.id))
       .map((c) => ({ ...c, weight: weights.get(c.id) }));
     creativeRows = [...creativeRows, ...paid.creatives];
