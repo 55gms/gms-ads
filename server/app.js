@@ -10,6 +10,7 @@ import { requirePortal } from './middleware/advertiser.js';
 import { cookies } from './middleware/auth.js';
 import { errorHandler, notFound } from './middleware/errors.js';
 import { authLimiter } from './middleware/rateLimit.js';
+import { advertiserRouter } from './routes/advertiser/index.js';
 import { adminRouter } from './routes/admin/index.js';
 import { mediaRouter } from './routes/media.js';
 import { v1Router } from './routes/v1.js';
@@ -69,6 +70,7 @@ export function createApp() {
   app.use('/auth', authRouter);
   app.use('/advertise/auth', authLimiter, requirePortal, advertiserAuthRouter);
   app.use('/api/admin', adminRouter);
+  app.use('/api/advertiser', advertiserRouter);
   app.use(['/api', '/auth', '/media', '/advertise/auth'], notFound);
 
   // Built SPA: hashed assets are immutable, index.html is always revalidated.
