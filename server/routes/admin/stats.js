@@ -1,18 +1,16 @@
 import { Router } from 'express';
 import { isUuid } from '../../../shared/validators.js';
 import { query } from '../../db/pool.js';
-import { HttpError, asyncHandler } from '../../middleware/auth.js';
+import { asyncHandler } from '../../middleware/auth.js';
 
-const DAY = 24 * 60 * 60 * 1000;
+import { reportRange } from '../../services/reports/range.js';
+
 const TZ_RE = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/;
 
 // Reads the shared report filters and returns a WHERE clause over
 // stats_hourly (aliased s) with its parameters.
 function filters(q, { shiftMs = 0 } = {}) {
-  const to = q.to ? Date.parse(q.to) : Date.now();
-  const from = q.from ? Date.parse(q.from) : to - 7 * DAY;
-  if (Number.isNaN(from) || Number.isNaN(to) || to <= from) throw new HttpError(400, 'bad_range', 'Pick a valid date range');
-  if (to - from > 800 * DAY) throw new HttpError(400, 'bad_range', 'Date range is too long');
+  const { from, to } = reportRange(q);
   const params = [new Date(from - shiftMs), new Date(to - shiftMs)];
   const where = ['s.hour >= $1', 's.hour < $2'];
   const add = (sql, value) => {

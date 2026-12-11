@@ -10,6 +10,7 @@ import { getPricing } from '../../services/paid.js';
 import { TOP_UP_MAX, TOP_UP_MIN, TOP_UP_PRESETS } from '../../services/stripe.js';
 import { billingRouter } from './billing.js';
 import { orgsRouter } from './orgs.js';
+import { advertiserStats } from './stats.js';
 import { teamRouter } from './team.js';
 
 export { loadOrg } from '../../middleware/advertiser.js';
@@ -30,7 +31,7 @@ advertiserRouter.get(
     ensureCsrfCookie(res, req.cookies[COOKIES.csrf]);
     const [orgs, pricing] = await Promise.all([
       query(
-        `SELECT o.id, o.name, m.role, o.status, o.balance_cents
+        `SELECT o.id, o.name, o.website, m.role, o.status, o.balance_cents
            FROM advertiser_members m JOIN advertiser_orgs o ON o.id = m.org_id
           WHERE m.user_id = $1 ORDER BY o.created_at`,
         [req.user.id]
@@ -59,4 +60,5 @@ advertiserRouter.use(express.json({ limit: '1mb' }));
 
 advertiserRouter.use(orgsRouter);
 advertiserRouter.use(teamRouter);
+advertiserRouter.use(advertiserStats);
 advertiserRouter.use('/orgs/:orgId/billing', loadOrg('viewer'), billingRouter);
