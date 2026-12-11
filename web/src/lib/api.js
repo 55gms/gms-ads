@@ -25,9 +25,11 @@ http.interceptors.response.use(undefined, async (error) => {
     await refresh();
   } catch {
     // The session is gone: go to sign-in and come back to this page after.
-    if (!window.location.pathname.startsWith('/login')) {
+    const path = window.location.pathname;
+    const login = path === '/advertise' || path.startsWith('/advertise/') ? '/advertise/login' : '/login';
+    if (!config.skipAuthRedirect && path !== login) {
       const here = window.location.pathname + window.location.search;
-      window.location.assign(here === '/' ? '/login' : `/login?returnTo=${encodeURIComponent(here)}`);
+      window.location.assign(here === '/' ? login : `${login}?returnTo=${encodeURIComponent(here)}`);
     }
     throw error;
   }

@@ -1,5 +1,6 @@
 import { createBrowserRouter, redirect } from 'react-router';
 import { AppShell, RouteError, ShellFallback } from './layout/AppShell.jsx';
+import { advertiseRoutes } from './advertise/routes.jsx';
 import { api, get } from './lib/api.js';
 import { Analytics, analyticsLoader } from './pages/Analytics.jsx';
 import { Campaigns, campaignsLoader } from './pages/Campaigns.jsx';
@@ -28,6 +29,7 @@ async function rootLoader({ request }) {
 }
 
 export const router = createBrowserRouter([
+  ...advertiseRoutes,
   { path: '/login', element: <SignIn /> },
   {
     id: 'root',

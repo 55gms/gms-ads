@@ -1,0 +1,31 @@
+import { RouteError, ShellFallback } from '../layout/AppShell.jsx';
+import { get } from '../lib/api.js';
+import Shell from './Shell.jsx';
+import Invite from './pages/Invite.jsx';
+import Onboarding from './pages/Onboarding.jsx';
+import Policy from './pages/Policy.jsx';
+import SignIn from './pages/SignIn.jsx';
+import { advertiserApi, advertiserLoader } from './session.js';
+
+export const advertiseRoutes = [
+  { path: '/advertise/login', element: <SignIn /> },
+  { path: '/advertise/policy', element: <Policy /> },
+  {
+    path: '/advertise/invite/:token',
+    loader: async (args) => {
+      await advertiserLoader(args);
+      return get(advertiserApi('/invites/' + encodeURIComponent(args.params.token)));
+    },
+    element: <Invite />,
+    errorElement: <RouteError />,
+    HydrateFallback: ShellFallback,
+  },
+  {
+    id: 'advertise', path: '/advertise', loader: advertiserLoader, element: <Shell />,
+    errorElement: <RouteError />, HydrateFallback: ShellFallback,
+    children: [
+      { path: 'organizations/new', element: <Onboarding /> },
+      { path: '*', element: <RouteError inline notFound /> },
+    ],
+  },
+];
