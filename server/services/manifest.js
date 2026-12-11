@@ -2,8 +2,10 @@
 // creatives and targeting, and the budget each edge instance may still spend.
 
 import crypto from 'node:crypto';
+import { config } from '../config.js';
 import { query } from '../db/pool.js';
 import { imageUrlFor } from './creatives.js';
+import { getPricing, paidServingState, weightsFor } from './paid.js';
 import { googleDisplayConfig } from './video/providers.js';
 
 const INSTANCE_WINDOW = '5 minutes';
@@ -25,11 +27,41 @@ export async function touchInstance(siteKeyId, instanceId) {
   return Math.max(1, rows[0].n);
 }
 
-export async function buildManifest({ siteKey, instances = 1 }) {
-  const [campaigns, creatives, targets, usage, domains, google] = await Promise.all([
+// Paid banner campaigns that may spend now, with their approved image
+// creatives from the org library. Null when the advertiser portal is off.
+async function loadPaid() {
+  if (!config.advertiser.enabled) return null;
+  const [state, pricing] = await Promise.all([paidServingState(), getPricing()]);
+  const ids = [...state.keys()];
+  if (!ids.length) return { state, pricing, campaigns: [], creatives: [] };
+  const [campaigns, creatives] = await Promise.all([
     query(
       `SELECT id, name, weight, starts_at, ends_at, click_url, targeting_mode, total_impression_cap, daily_impression_cap
-         FROM campaigns WHERE status = 'active' AND (ends_at IS NULL OR ends_at > now()) AND 'banner' = ANY(formats) ORDER BY id`
+         FROM campaigns WHERE id = ANY($1::uuid[]) AND 'banner' = ANY(formats) ORDER BY id`,
+      [ids]
+    ),
+    query(
+      `SELECT cr.*, cc.campaign_id AS link_campaign_id, s.width AS size_width, s.height AS size_height
+         FROM campaign_creatives cc JOIN creatives cr ON cr.id = cc.creative_id JOIN campaigns c ON c.id = cc.campaign_id
+         JOIN ad_sizes s ON s.id = cr.size_id
+        WHERE cc.campaign_id = ANY($1::uuid[]) AND cr.org_id = c.org_id
+          AND cr.review_status = 'approved' AND cr.status = 'active' AND cr.kind = 'image' ORDER BY cr.id`,
+      [ids]
+    ),
+  ]);
+  return {
+    state,
+    pricing,
+    campaigns: campaigns.rows,
+    creatives: creatives.rows.map((cr) => ({ ...cr, campaign_id: cr.link_campaign_id })),
+  };
+}
+
+export async function buildManifest({ siteKey, instances = 1 }) {
+  const [campaigns, creatives, targets, usage, domains, google, paid] = await Promise.all([
+    query(
+      `SELECT id, name, weight, starts_at, ends_at, click_url, targeting_mode, total_impression_cap, daily_impression_cap
+         FROM campaigns WHERE status = 'active' AND (ends_at IS NULL OR ends_at > now()) AND 'banner' = ANY(formats) AND org_id IS NULL ORDER BY id`
     ),
     query(
       `SELECT cr.*, s.width AS size_width, s.height AS size_height
@@ -51,11 +83,40 @@ export async function buildManifest({ siteKey, instances = 1 }) {
     ),
     query('SELECT hostname FROM domains WHERE NOT enabled ORDER BY hostname'),
     googleDisplayConfig(),
+    loadPaid(),
   ]);
 
   const used = new Map(usage.rows.map((r) => [r.campaign_id, r]));
   const share = (cap, spent) => (cap == null ? null : Math.max(0, Math.floor((cap - (spent || 0)) / instances)));
   const allowed = siteKey.allowedDomains;
+
+  // House campaigns keep their admin caps; a paid campaign's budget is the
+  // impressions its spendable cents buy, split across instances.
+  const house = campaigns.rows.map((c) => ({
+    ...c,
+    budget: {
+      total: share(c.total_impression_cap, used.get(c.id)?.total),
+      daily: share(c.daily_impression_cap, used.get(c.id)?.today),
+    },
+  }));
+  let rows = house;
+  let creativeRows = creatives.rows;
+  if (paid && paid.campaigns.length) {
+    // Only campaigns that can actually serve a banner count toward the pool.
+    const hasImage = new Set([...creatives.rows, ...paid.creatives].map((cr) => cr.campaign_id));
+    const paidRows = paid.campaigns.filter((c) => hasImage.has(c.id));
+    const weights = weightsFor(
+      {
+        house: house.filter((c) => hasImage.has(c.id)).map((c) => ({ id: c.id, weight: c.weight })),
+        paid: paidRows.map((c) => ({ id: c.id, cents: paid.state.get(c.id).cents })),
+      },
+      paid.pricing.paidShare
+    );
+    rows = [...house, ...paidRows.map((c) => ({ ...c, budget: { total: Math.floor(paid.state.get(c.id).impressionsLeft / instances), daily: null } }))]
+      .filter((c) => weights.has(c.id))
+      .map((c) => ({ ...c, weight: weights.get(c.id) }));
+    creativeRows = [...creativeRows, ...paid.creatives];
+  }
 
   const body = {
     siteKeyId: siteKey.id,
@@ -66,7 +127,7 @@ export async function buildManifest({ siteKey, instances = 1 }) {
     allowedDomains: allowed && allowed.length ? allowed : null,
     // On these hosts Google fills every banner slot and campaigns do not serve.
     google,
-    campaigns: campaigns.rows
+    campaigns: rows
       .map((c) => ({
         id: c.id,
         name: c.name,
@@ -80,11 +141,8 @@ export async function buildManifest({ siteKey, instances = 1 }) {
         },
         // Remaining impressions for this instance; null means uncapped.
         // Daily budgets reset at 00:00 UTC.
-        budget: {
-          total: share(c.total_impression_cap, used.get(c.id)?.total),
-          daily: share(c.daily_impression_cap, used.get(c.id)?.today),
-        },
-        creatives: creatives.rows
+        budget: c.budget,
+        creatives: creativeRows
           .filter((cr) => cr.campaign_id === c.id)
           .map((cr) => ({
             id: cr.id,

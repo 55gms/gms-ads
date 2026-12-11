@@ -13,6 +13,7 @@ import { isUuid } from '../../../shared/validators.js';
 import { config } from '../../config.js';
 import { query, tx } from '../../db/pool.js';
 import { HttpError } from '../../middleware/auth.js';
+import { getPricing, paidServingState, weightsFor } from '../paid.js';
 import { playbackFor } from './assets.js';
 import { FORMATS, applyEvent, grantDecision, playbackPolicy } from './policy.js';
 import { selectVideo } from './selection.js';
@@ -39,14 +40,43 @@ export function invalidateVideoCache() {
   cache = null;
 }
 
+const CAMPAIGN_COLUMNS = `id, name, weight, starts_at, ends_at, click_url, targeting_mode, total_impression_cap, daily_impression_cap,
+              formats, skip_after_seconds, reward_watch_percent, premium_skip_seconds`;
+
+// Paid video campaigns that may spend now, with their approved, ready video
+// creatives from the org library. Null when the advertiser portal is off.
+async function loadPaid() {
+  if (!config.advertiser.enabled) return null;
+  const [state, pricing] = await Promise.all([paidServingState(), getPricing()]);
+  const ids = [...state.keys()];
+  if (!ids.length) return { state, pricing, campaigns: [], creatives: [] };
+  const [campaigns, creatives] = await Promise.all([
+    query(
+      `SELECT ${CAMPAIGN_COLUMNS}
+         FROM campaigns
+        WHERE id = ANY($1::uuid[]) AND formats && ARRAY['video_embedded', 'video_fullscreen', 'video_rewarded']::text[]`,
+      [ids]
+    ),
+    query(
+      `SELECT cr.id, cc.campaign_id, cr.title, a.*
+         FROM campaign_creatives cc JOIN creatives cr ON cr.id = cc.creative_id JOIN campaigns c ON c.id = cc.campaign_id
+         JOIN video_assets a ON a.creative_id = cr.id
+        WHERE cc.campaign_id = ANY($1::uuid[]) AND cr.org_id = c.org_id
+          AND cr.kind = 'video' AND cr.status = 'active' AND cr.review_status = 'approved' AND a.status = 'ready'`,
+      [ids]
+    ),
+  ]);
+  return { state, pricing, campaigns: campaigns.rows, creatives: creatives.rows };
+}
+
 async function loadCandidates() {
-  const [campaigns, creatives, targets, usage, blocked, providers] = await Promise.all([
+  const [campaigns, creatives, targets, usage, blocked, providers, paid] = await Promise.all([
     query(
       `SELECT id, name, weight, starts_at, ends_at, click_url, targeting_mode, total_impression_cap, daily_impression_cap,
               formats, skip_after_seconds, reward_watch_percent, premium_skip_seconds
          FROM campaigns
         WHERE status = 'active' AND (ends_at IS NULL OR ends_at > now())
-          AND formats && ARRAY['video_embedded', 'video_fullscreen', 'video_rewarded']::text[]`
+          AND formats && ARRAY['video_embedded', 'video_fullscreen', 'video_rewarded']::text[] AND org_id IS NULL`
     ),
     query(
       `SELECT cr.id, cr.campaign_id, cr.title, a.*
@@ -63,27 +93,50 @@ async function loadCandidates() {
     ),
     query('SELECT hostname FROM domains WHERE NOT enabled'),
     query('SELECT id, type, enabled, formats, priority, config, status FROM ad_providers ORDER BY priority, id'),
+    loadPaid(),
   ]);
   const used = new Map(usage.rows.map((r) => [r.campaign_id, r]));
+  const toCandidate = (c, caps, creativeRows) => ({
+    id: c.id,
+    name: c.name,
+    weight: c.weight,
+    startsAt: c.starts_at?.toISOString() ?? null,
+    endsAt: c.ends_at?.toISOString() ?? null,
+    clickUrl: c.click_url,
+    formats: c.formats,
+    policy: { skip_after_seconds: c.skip_after_seconds, reward_watch_percent: c.reward_watch_percent, premium_skip_seconds: c.premium_skip_seconds },
+    caps,
+    targeting: { mode: c.targeting_mode, domains: targets.rows.filter((t) => t.campaign_id === c.id).map((t) => t.hostname) },
+    creatives: creativeRows.filter((cr) => cr.campaign_id === c.id),
+  });
+  let list = campaigns.rows.map((c) =>
+    toCandidate(c, { total: c.total_impression_cap, daily: c.daily_impression_cap, usedTotal: used.get(c.id)?.total || 0, usedToday: used.get(c.id)?.today || 0 }, creatives.rows)
+  );
+  if (paid && paid.campaigns.length) {
+    // A paid campaign's cap is the impressions its spendable cents buy; the
+    // existing remainingFor + startedSince keep it inside that between reloads.
+    const paidList = paid.campaigns
+      .map((c) => toCandidate(c, { total: paid.state.get(c.id).impressionsLeft, daily: null, usedTotal: 0, usedToday: 0 }, paid.creatives))
+      .filter((c) => c.creatives.length > 0);
+    const weights = weightsFor(
+      {
+        house: list.filter((c) => c.creatives.length > 0).map((c) => ({ id: c.id, weight: c.weight })),
+        paid: paidList.map((c) => ({ id: c.id, cents: paid.state.get(c.id).cents })),
+      },
+      paid.pricing.paidShare
+    );
+    // House campaigns with no creatives never serve; they keep their weight.
+    list = [...list, ...paidList]
+      .filter((c) => weights.has(c.id) || !c.creatives.length)
+      .map((c) => (weights.has(c.id) ? { ...c, weight: weights.get(c.id) } : c));
+  }
   return {
     at: Date.now(),
     blocked: blocked.rows.map((r) => r.hostname),
     providers: providers.rows,
     // Starts counted since this snapshot, so caps hold between reloads.
     startedSince: new Map(),
-    campaigns: campaigns.rows.map((c) => ({
-      id: c.id,
-      name: c.name,
-      weight: c.weight,
-      startsAt: c.starts_at?.toISOString() ?? null,
-      endsAt: c.ends_at?.toISOString() ?? null,
-      clickUrl: c.click_url,
-      formats: c.formats,
-      policy: { skip_after_seconds: c.skip_after_seconds, reward_watch_percent: c.reward_watch_percent, premium_skip_seconds: c.premium_skip_seconds },
-      caps: { total: c.total_impression_cap, daily: c.daily_impression_cap, usedTotal: used.get(c.id)?.total || 0, usedToday: used.get(c.id)?.today || 0 },
-      targeting: { mode: c.targeting_mode, domains: targets.rows.filter((t) => t.campaign_id === c.id).map((t) => t.hostname) },
-      creatives: creatives.rows.filter((cr) => cr.campaign_id === c.id),
-    })),
+    campaigns: list,
   };
 }
 

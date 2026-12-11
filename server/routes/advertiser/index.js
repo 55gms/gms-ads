@@ -6,6 +6,7 @@ import { query } from '../../db/pool.js';
 import { loadOrg, requirePortal, requireAdvertiser } from '../../middleware/advertiser.js';
 import { asyncHandler, csrf, requireUser } from '../../middleware/auth.js';
 import { adminLimiter } from '../../middleware/rateLimit.js';
+import { getPricing } from '../../services/paid.js';
 import { TOP_UP_MAX, TOP_UP_MIN, TOP_UP_PRESETS } from '../../services/stripe.js';
 import { billingRouter } from './billing.js';
 import { orgsRouter } from './orgs.js';
@@ -15,10 +16,8 @@ export { loadOrg } from '../../middleware/advertiser.js';
 
 export const TOP_UP = { presets: TOP_UP_PRESETS, min: TOP_UP_MIN, max: TOP_UP_MAX };
 
-// Kept in one place so Task 7 can swap in a cached getPricing().
 async function readPricing() {
-  const { rows } = await query("SELECT value FROM app_settings WHERE key = 'pricing'");
-  return rows[0]?.value ?? null;
+  return getPricing();
 }
 
 export const advertiserRouter = Router();

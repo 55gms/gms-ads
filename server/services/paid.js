@@ -1,0 +1,131 @@
+// Paid (advertiser) campaigns: admin pricing, how much each campaign may still
+// spend, and how paid and house campaigns share a slot's weight pool.
+
+import { query } from '../db/pool.js';
+import { HttpError } from '../middleware/auth.js';
+import { invalidateVideoCache } from './video/sessions.js';
+
+const CACHE_MS = 30_000;
+const CPM_KEYS = ['banner', 'video_embedded', 'video_fullscreen', 'video_rewarded'];
+// Used only if the 005 seed row is missing.
+const DEFAULT_PRICING = { banner: 200, video_embedded: 600, video_fullscreen: 800, video_rewarded: 1000, paidShare: 100 };
+
+// --- Pricing -----------------------------------------------------------------
+
+let pricingCache = null;
+
+const validCpm = (v) => Number.isInteger(v) && v >= 1 && v <= 100_000;
+const validShare = (v) => Number.isInteger(v) && v >= 0 && v <= 100;
+
+// CPMs in cents per 1,000 impressions, and paidShare 0-100.
+export async function getPricing() {
+  if (pricingCache && Date.now() - pricingCache.at <= CACHE_MS) return pricingCache.value;
+  const { rows } = await query("SELECT value FROM app_settings WHERE key = 'pricing'");
+  const stored = rows[0]?.value || {};
+  const value = {};
+  for (const key of CPM_KEYS) value[key] = validCpm(stored[key]) ? stored[key] : DEFAULT_PRICING[key];
+  value.paidShare = validShare(stored.paidShare) ? stored.paidShare : DEFAULT_PRICING.paidShare;
+  pricingCache = { at: Date.now(), value };
+  return value;
+}
+
+// Fields left out keep their current value.
+export async function setPricing(next) {
+  if (!next || typeof next !== 'object') throw new HttpError(400, 'invalid_request', 'Pricing must be an object');
+  const current = await getPricing();
+  const value = {};
+  for (const key of CPM_KEYS) {
+    const v = next[key] ?? current[key];
+    if (!validCpm(v)) throw new HttpError(400, 'invalid_request', `${key} must be a whole number of cents from 1 to 100000`);
+    value[key] = v;
+  }
+  const share = next.paidShare ?? current.paidShare;
+  if (!validShare(share)) throw new HttpError(400, 'invalid_request', 'paidShare must be a whole number from 0 to 100');
+  value.paidShare = share;
+  await query(
+    `INSERT INTO app_settings (key, value, updated_at) VALUES ('pricing', $1, now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [JSON.stringify(value)]
+  );
+  pricingCache = null;
+  // paidShare changes serving weights.
+  invalidateVideoCache();
+  return value;
+}
+
+// --- Spendable budget --------------------------------------------------------
+
+// For each paid campaign that may serve: how many impressions it can still buy
+// and the cents behind them. An org's balance is split across its campaigns in
+// proportion to their remaining budgets, so the caps together never cost more
+// than the balance. Daily budgets reset at 00:00 UTC.
+export async function paidServingState() {
+  const { rows } = await query(
+    `SELECT c.id, c.org_id, c.budget_cents, c.daily_budget_cents, c.cpm_cents, c.spent_cents, o.balance_cents,
+            coalesce(t.spent_today, 0) AS spent_today
+       FROM campaigns c
+       JOIN advertiser_orgs o ON o.id = c.org_id
+       LEFT JOIN (SELECT campaign_id, -sum(amount_cents) AS spent_today FROM credit_ledger
+                   WHERE kind = 'spend' AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+                   GROUP BY campaign_id) t ON t.campaign_id = c.id
+      WHERE c.org_id IS NOT NULL AND c.status = 'active' AND c.review_status = 'approved'
+        AND (c.ends_at IS NULL OR c.ends_at > now())
+        AND o.status = 'active' AND o.balance_cents > 0
+        AND c.budget_cents IS NOT NULL AND c.cpm_cents IS NOT NULL AND c.spent_cents < c.budget_cents
+      ORDER BY c.org_id, c.id`
+  );
+
+  const byOrg = new Map();
+  for (const r of rows) {
+    if (!byOrg.has(r.org_id)) byOrg.set(r.org_id, []);
+    byOrg.get(r.org_id).push(r);
+  }
+
+  const state = new Map();
+  for (const campaigns of byOrg.values()) {
+    // BigInt keeps avail * rem exact; the result is floored.
+    const avail = BigInt(campaigns[0].balance_cents);
+    const totalRem = campaigns.reduce((sum, c) => sum + BigInt(c.budget_cents - c.spent_cents), 0n);
+    for (const c of campaigns) {
+      const rem = BigInt(c.budget_cents - c.spent_cents);
+      const share = (avail * rem) / totalRem;
+      let cents = rem < share ? rem : share;
+      if (c.daily_budget_cents != null) {
+        const dRem = BigInt(c.daily_budget_cents) - BigInt(c.spent_today);
+        if (dRem < cents) cents = dRem;
+      }
+      if (cents <= 0n) continue;
+      const impressionsLeft = Number((cents * 1000n) / BigInt(c.cpm_cents));
+      if (impressionsLeft > 0) state.set(c.id, { impressionsLeft, cents: Number(cents) });
+    }
+  }
+  return state;
+}
+
+// --- Weights -----------------------------------------------------------------
+
+// house: [{ id, weight }], paid: [{ id, cents }]. Paid weight follows the
+// cents a campaign may still spend, so budgets pace instead of draining in
+// turn. paidShare is the part of the pool paid campaigns get in total; at 100
+// house campaigns only win when no paid campaign can serve the request. Paid
+// campaigns missing from the result do not serve.
+export function weightsFor({ house = [], paid = [] }, paidShare) {
+  const weights = new Map();
+  if (!paid.length) {
+    for (const h of house) weights.set(h.id, h.weight);
+    return weights;
+  }
+  if (paidShare >= 100) {
+    for (const h of house) weights.set(h.id, h.weight * 1e-6);
+    for (const p of paid) weights.set(p.id, p.cents);
+    return weights;
+  }
+  for (const h of house) weights.set(h.id, h.weight);
+  if (paidShare <= 0) return weights;
+  const houseTotal = house.reduce((sum, h) => sum + Math.max(0, h.weight), 0);
+  const paidTotal = paid.reduce((sum, p) => sum + p.cents, 0);
+  // With no house weight to share against, paid campaigns keep raw weights.
+  const scale = houseTotal > 0 && paidTotal > 0 ? (houseTotal * paidShare) / (100 - paidShare) / paidTotal : 1;
+  for (const p of paid) weights.set(p.id, p.cents * scale);
+  return weights;
+}
