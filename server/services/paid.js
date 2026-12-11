@@ -55,11 +55,9 @@ export async function setPricing(next) {
 
 // --- Spendable budget --------------------------------------------------------
 
-const capFor = (cents, cpm) => {
-  if (cents <= 0n) return null;
-  const impressionsLeft = Number((cents * 1000n) / BigInt(cpm));
-  return impressionsLeft > 0 ? { impressionsLeft, cents: Number(cents) } : null;
-};
+const surfaceCap = (impressions, cpm) => impressions > 0n
+  ? { impressionsLeft: Number(impressions), cents: Number(impressions * cpm) / 1000 }
+  : null;
 
 // For each paid campaign that may serve now: per surface (banner manifest,
 // video snapshot), how many impressions it can still buy and the cents behind
@@ -69,7 +67,15 @@ const capFor = (cents, cpm) => {
 // balance. Daily budgets reset at 00:00 UTC.
 export async function paidServingState() {
   const { rows } = await query(
-    `SELECT c.id, c.org_id, c.budget_cents, c.daily_budget_cents, c.cpm_cents, c.spent_cents, o.balance_cents,
+    `WITH outstanding AS (
+       SELECT c.id, c.org_id,
+              greatest(0, d.billable - c.billed_impressions) * c.cpm_cents + c.spend_carry AS units
+         FROM advertiser_delivery d JOIN campaigns c ON c.id = d.campaign_id
+     ), reserved AS (
+       SELECT id, units, sum(units) OVER (PARTITION BY org_id) AS org_units FROM outstanding
+     )
+     SELECT c.id, c.org_id, c.budget_cents, c.daily_budget_cents, c.cpm_cents, c.spent_cents,
+            r.units::text AS pending_units, (o.balance_cents::numeric * 1000 - r.org_units)::text AS available_units,
             coalesce(t.spent_today, 0) AS spent_today,
             'banner' = ANY(c.formats) AND EXISTS (
               SELECT 1 FROM campaign_creatives cc JOIN creatives cr ON cr.id = cc.creative_id
@@ -81,7 +87,7 @@ export async function paidServingState() {
                WHERE cc.campaign_id = c.id AND cr.org_id = c.org_id AND cr.kind = 'video'
                  AND cr.status = 'active' AND cr.review_status = 'approved' AND a.status = 'ready') AS on_video
        FROM campaigns c
-       JOIN advertiser_orgs o ON o.id = c.org_id
+       JOIN reserved r ON r.id = c.id JOIN advertiser_orgs o ON o.id = c.org_id
        LEFT JOIN (SELECT campaign_id, -sum(amount_cents) AS spent_today FROM credit_ledger
                    WHERE kind = 'spend' AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
                    GROUP BY campaign_id) t ON t.campaign_id = c.id
@@ -94,28 +100,29 @@ export async function paidServingState() {
 
   const byOrg = new Map();
   // A campaign with nothing it can serve takes no share of the balance.
-  for (const r of rows.filter((row) => row.on_banner || row.on_video)) {
+  for (const r of rows) {
+    const pending = BigInt(r.pending_units);
+    r.remaining = (BigInt(r.budget_cents) - BigInt(r.spent_cents)) * 1000n - pending;
+    r.daily = r.daily_budget_cents == null ? r.remaining : (BigInt(r.daily_budget_cents) - BigInt(r.spent_today)) * 1000n - pending;
+    if ((!r.on_banner && !r.on_video) || r.remaining <= 0n || r.daily <= 0n) continue;
     if (!byOrg.has(r.org_id)) byOrg.set(r.org_id, []);
     byOrg.get(r.org_id).push(r);
   }
 
   const state = new Map();
   for (const campaigns of byOrg.values()) {
-    // BigInt keeps avail * rem exact; the result is floored.
-    const avail = BigInt(campaigns[0].balance_cents);
-    const totalRem = campaigns.reduce((sum, c) => sum + BigInt(c.budget_cents - c.spent_cents), 0n);
+    // Work in thousandths of a cent until the final whole-impression cap.
+    const available = BigInt(campaigns[0].available_units);
+    if (available <= 0n) continue;
+    const totalRemaining = campaigns.reduce((sum, c) => sum + c.remaining, 0n);
     for (const c of campaigns) {
-      const rem = BigInt(c.budget_cents - c.spent_cents);
-      const share = (avail * rem) / totalRem;
-      let cents = rem < share ? rem : share;
-      if (c.daily_budget_cents != null) {
-        const dRem = BigInt(c.daily_budget_cents) - BigInt(c.spent_today);
-        if (dRem < cents) cents = dRem;
-      }
-      if (cents <= 0n) continue;
-      const perSurface = c.on_banner && c.on_video ? cents / 2n : cents;
-      const banner = c.on_banner ? capFor(perSurface, c.cpm_cents) : null;
-      const video = c.on_video ? capFor(perSurface, c.cpm_cents) : null;
+      const share = available * c.remaining / totalRemaining;
+      const ceiling = c.remaining < c.daily ? c.remaining : c.daily;
+      const cpm = BigInt(c.cpm_cents);
+      const impressions = (share < ceiling ? share : ceiling) / cpm;
+      const videoCount = c.on_video ? (c.on_banner ? impressions / 2n : impressions) : 0n;
+      const video = surfaceCap(videoCount, cpm);
+      const banner = surfaceCap(impressions - videoCount, cpm);
       if (banner || video) state.set(c.id, { banner, video });
     }
   }

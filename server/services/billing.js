@@ -11,15 +11,9 @@ export async function runBillingSweep() {
   const result = await tx(async (db) => {
     await db.query('SELECT pg_advisory_xact_lock(5519010)');
     const { rows } = await db.query(
-      `WITH delivery AS (
-         SELECT s.campaign_id, sum(s.impressions) AS n FROM stats_hourly s
-           JOIN campaigns c ON c.id = s.campaign_id WHERE c.org_id IS NOT NULL GROUP BY 1
-         UNION ALL
-         SELECT s.campaign_id, sum(s.starts) AS n FROM video_stats_hourly s
-           JOIN campaigns c ON c.id = s.campaign_id WHERE c.org_id IS NOT NULL AND s.provider = 'first_party' GROUP BY 1
-       )
-       SELECT c.id, c.org_id, sum(d.n)::text AS billable FROM campaigns c JOIN delivery d ON d.campaign_id = c.id
-        WHERE c.cpm_cents IS NOT NULL GROUP BY c.id HAVING sum(d.n) > c.billed_impressions ORDER BY c.org_id, c.id`
+      `SELECT c.id, c.org_id, d.billable::text AS billable FROM campaigns c
+         JOIN advertiser_delivery d ON d.campaign_id = c.id
+        WHERE d.billable > c.billed_impressions ORDER BY c.org_id, c.id`
     );
     const totals = { campaigns: 0, cents: 0 };
     if (!rows.length) return totals;
