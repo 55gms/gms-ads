@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { http } from '../lib/api.js';
+import { errorMessage, http } from '../lib/api.js';
 
 // Cancel obsolete requests when the organization, campaign, or estimate changes.
 export function useRead(url) {
@@ -16,5 +16,6 @@ export function useRead(url) {
     });
     return () => controller.abort();
   }, [url, revision]);
-  return { ...(result?.url === url ? result : {}), refresh };
+  const current = result?.url === url ? result : null;
+  return { ...current, message: current?.error ? errorMessage(current.error) : null, refresh };
 }
