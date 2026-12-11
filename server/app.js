@@ -2,11 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import helmet from 'helmet';
+import { advertiserAuthRouter } from './auth/advertiserRoutes.js';
 import { authRouter } from './auth/routes.js';
 import { config, rootDir } from './config.js';
 import { query } from './db/pool.js';
+import { requirePortal } from './middleware/advertiser.js';
 import { cookies } from './middleware/auth.js';
 import { errorHandler, notFound } from './middleware/errors.js';
+import { authLimiter } from './middleware/rateLimit.js';
 import { adminRouter } from './routes/admin/index.js';
 import { mediaRouter } from './routes/media.js';
 import { v1Router } from './routes/v1.js';
@@ -64,8 +67,9 @@ export function createApp() {
 
   app.use(cookies);
   app.use('/auth', authRouter);
+  app.use('/advertise/auth', authLimiter, requirePortal, advertiserAuthRouter);
   app.use('/api/admin', adminRouter);
-  app.use(['/api', '/auth', '/media'], notFound);
+  app.use(['/api', '/auth', '/media', '/advertise/auth'], notFound);
 
   // Built SPA: hashed assets are immutable, index.html is always revalidated.
   if (fs.existsSync(spaDir)) {

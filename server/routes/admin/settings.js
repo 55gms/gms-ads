@@ -15,6 +15,7 @@ settingsRouter.get(
   asyncHandler(async (_req, res) => {
     const { rows } = await query(
       `SELECT id, email, name, avatar, role, status, created_at, last_login_at FROM users
+        WHERE kind = 'staff'
         ORDER BY (status = 'pending') DESC, created_at ASC`
     );
     res.json({ users: rows });
@@ -32,7 +33,7 @@ settingsRouter.patch(
     if (req.params.id === req.user.id) throw new HttpError(400, 'self', 'You cannot change your own access');
 
     const updated = await tx(async (db) => {
-      const { rows } = await db.query('SELECT id, email, role, status FROM users WHERE id = $1 FOR UPDATE', [req.params.id]);
+      const { rows } = await db.query("SELECT id, email, role, status FROM users WHERE id = $1 AND kind = 'staff' FOR UPDATE", [req.params.id]);
       const target = rows[0];
       if (!target) throw new HttpError(404, 'not_found', 'Member not found');
       // Only owners manage owners or hand out the owner role.
@@ -44,7 +45,7 @@ settingsRouter.patch(
         role,
         status,
       ]);
-      const owners = await db.query("SELECT count(*)::int AS n FROM users WHERE role = 'owner' AND status = 'active'");
+      const owners = await db.query("SELECT count(*)::int AS n FROM users WHERE kind = 'staff' AND role = 'owner' AND status = 'active'");
       if (owners.rows[0].n === 0) throw new HttpError(400, 'last_owner', 'There must be at least one active owner');
       return { before: target, after: next.rows[0] };
     });

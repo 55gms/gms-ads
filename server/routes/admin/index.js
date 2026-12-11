@@ -3,7 +3,7 @@ import { COOKIES } from '../../auth/cookies.js';
 import { ensureCsrfCookie } from '../../auth/session.js';
 import { config } from '../../config.js';
 import { query } from '../../db/pool.js';
-import { asyncHandler, csrf, requireActive, requireUser, writersOnly } from '../../middleware/auth.js';
+import { asyncHandler, csrf, requireActive, requireStaff, requireUser, writersOnly } from '../../middleware/auth.js';
 import { adminLimiter } from '../../middleware/rateLimit.js';
 import { campaignsRouter } from './campaigns.js';
 import { creativesRouter } from './creatives.js';
@@ -16,7 +16,8 @@ import { videosRouter } from './videos.js';
 
 export const adminRouter = Router();
 
-adminRouter.use(adminLimiter, requireUser, csrf);
+// Advertiser accounts are rejected here, including /me.
+adminRouter.use(adminLimiter, requireUser, requireStaff, csrf);
 
 // Available to pending users too, so the SPA can show the waiting screen.
 adminRouter.get('/me', (req, res) => {

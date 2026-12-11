@@ -25,12 +25,18 @@ export function cookies(req, _res, next) {
 export const requireUser = asyncHandler(async (req, _res, next) => {
   const claims = verifyAccessToken(req.cookies[COOKIES.access]);
   if (!claims) throw new HttpError(401, 'unauthenticated', 'Sign in to continue');
-  const { rows } = await query('SELECT id, email, name, avatar, role, status, created_at FROM users WHERE id = $1', [claims.sub]);
+  const { rows } = await query('SELECT id, email, name, avatar, role, status, kind, handle, created_at FROM users WHERE id = $1', [claims.sub]);
   const user = rows[0];
   if (!user || user.status === 'disabled') throw new HttpError(401, 'unauthenticated', 'Sign in to continue');
   req.user = user;
   next();
 });
+
+// Staff (Authometry) and advertiser (55GMS) accounts never share routes.
+export function requireStaff(req, _res, next) {
+  if (req.user.kind !== 'staff') return next(new HttpError(403, 'forbidden', 'You do not have permission to do that'));
+  next();
+}
 
 export function requireActive(req, _res, next) {
   if (req.user.status !== 'active') return next(new HttpError(403, 'pending', 'Your account is waiting for approval'));

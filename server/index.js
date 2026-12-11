@@ -1,4 +1,5 @@
 import { createApp } from './app.js';
+import { pruneGmsAssertions } from './auth/gms.js';
 import { pruneRefreshTokens } from './auth/session.js';
 import { config } from './config.js';
 import { migrate } from './db/migrate.js';
@@ -18,7 +19,7 @@ async function main() {
   server.keepAliveTimeout = 65_000;
 
   const housekeeping = () =>
-    Promise.all([pruneIngestBatches(), pruneRefreshTokens(), pruneSessions(), pool.query("DELETE FROM edge_instances WHERE last_seen_at < now() - interval '1 day'")]).catch((err) =>
+    Promise.all([pruneIngestBatches(), pruneRefreshTokens(), pruneGmsAssertions(), pruneSessions(), pool.query("DELETE FROM edge_instances WHERE last_seen_at < now() - interval '1 day'")]).catch((err) =>
       logger.error('housekeeping failed', { error: err.message })
     );
   housekeeping();

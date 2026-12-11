@@ -6,6 +6,7 @@ export const COOKIES = {
   refresh: 'ads_rt',
   csrf: 'ads_csrf',
   attemptPrefix: 'ads_oidc_',
+  gmsAttempt: 'ads_gms_attempt',
 };
 
 export function parseCookies(header) {
