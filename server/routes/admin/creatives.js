@@ -1,3 +1,4 @@
+import { houseCampaignId, requireHouseCreative } from './house.js';
 import { Router } from 'express';
 import multer from 'multer';
 import * as v from '../../../shared/validators.js';
@@ -35,11 +36,12 @@ const SELECT = `
 const one = async (id) => present((await query(`${SELECT} WHERE cr.id = $1`, [id])).rows[0]);
 
 export const creativesRouter = Router();
+creativesRouter.param('id', requireHouseCreative('image'));
 
 creativesRouter.get(
   '/',
   asyncHandler(async (_req, res) => {
-    const { rows } = await query(`${SELECT} WHERE cr.status = 'active' AND cr.kind = 'image' ORDER BY s.width DESC, s.height DESC, cr.created_at DESC`);
+    const { rows } = await query(`${SELECT} WHERE cr.org_id IS NULL AND cr.status = 'active' AND cr.kind = 'image' ORDER BY s.width DESC, s.height DESC, cr.created_at DESC`);
     res.json({ creatives: rows.map(present) });
   })
 );
@@ -55,7 +57,7 @@ creativesRouter.post(
       sizeId: v.uuid(req.body, 'sizeId'),
       resize: req.body.resize === 'true',
       altText: v.str(req.body, 'altText', { required: false, max: 200 }) || '',
-      campaignId: v.uuid(req.body, 'campaignId', { required: false }),
+      campaignId: await houseCampaignId(req.body),
       userId: req.user.id,
     });
     audit(req, 'creative.uploaded', 'creative', creative.id, { size: `${creative.width}x${creative.height}`, bytes: creative.bytes, resized });
@@ -71,7 +73,7 @@ creativesRouter.post(
       url: v.str(req.body, 'url', { max: 2000 }),
       sizeId: v.uuid(req.body, 'sizeId'),
       altText: v.str(req.body, 'altText', { required: false, max: 200 }) || '',
-      campaignId: v.uuid(req.body, 'campaignId', { required: false }),
+      campaignId: await houseCampaignId(req.body),
       userId: req.user.id,
     });
     audit(req, 'creative.linked', 'creative', creative.id, { url: creative.external_url });
@@ -90,7 +92,7 @@ creativesRouter.patch(
       sets.push(`alt_text = $${params.length}`);
     }
     if (req.body.campaignId !== undefined) {
-      params.push(v.uuid(req.body, 'campaignId', { required: false }));
+      params.push(await houseCampaignId(req.body));
       sets.push(`campaign_id = $${params.length}`);
     }
     if (!sets.length) throw new HttpError(400, 'empty', 'Nothing to update');

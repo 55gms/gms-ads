@@ -5,6 +5,8 @@ import { config } from '../../config.js';
 import { query } from '../../db/pool.js';
 import { asyncHandler, csrf, requireActive, requireStaff, requireUser, writersOnly } from '../../middleware/auth.js';
 import { adminLimiter } from '../../middleware/rateLimit.js';
+import { advertisersRouter } from './advertisers.js';
+import { reviewRouter } from './review.js';
 import { campaignsRouter } from './campaigns.js';
 import { creativesRouter } from './creatives.js';
 import { domainsRouter } from './domains.js';
@@ -51,10 +53,10 @@ adminRouter.get(
     if (!q) return res.json({ campaigns: [], creatives: [], domains: [] });
     const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
     const [campaigns, creatives, domains] = await Promise.all([
-      query('SELECT id, name, status FROM campaigns WHERE lower(name) LIKE $1 ORDER BY updated_at DESC LIMIT 6', [like]),
+      query('SELECT id, name, status FROM campaigns WHERE org_id IS NULL AND lower(name) LIKE $1 ORDER BY updated_at DESC LIMIT 6', [like]),
       query(
         `SELECT cr.id, cr.alt_text, s.width, s.height FROM creatives cr JOIN ad_sizes s ON s.id = cr.size_id
-          WHERE cr.status = 'active' AND cr.kind = 'image' AND (lower(cr.alt_text) LIKE $1 OR (s.width || 'x' || s.height) LIKE $1)
+          WHERE cr.org_id IS NULL AND cr.status = 'active' AND cr.kind = 'image' AND (lower(cr.alt_text) LIKE $1 OR (s.width || 'x' || s.height) LIKE $1)
           ORDER BY cr.created_at DESC LIMIT 6`,
         [like]
       ),
@@ -64,6 +66,8 @@ adminRouter.get(
   })
 );
 
+adminRouter.use('/advertisers', advertisersRouter);
+adminRouter.use('/review', reviewRouter);
 adminRouter.use('/campaigns', campaignsRouter);
 adminRouter.use('/creatives', creativesRouter);
 adminRouter.use('/domains', domainsRouter);

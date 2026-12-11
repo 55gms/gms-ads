@@ -4,6 +4,7 @@ import { revokeUserSessions } from '../../auth/session.js';
 import { query, tx } from '../../db/pool.js';
 import { HttpError, asyncHandler, requireRole } from '../../middleware/auth.js';
 import { generateSiteKey } from '../../middleware/siteKey.js';
+import { getPricing, setPricing } from '../../services/paid.js';
 import { audit } from '../../services/audit.js';
 
 export const settingsRouter = Router();
@@ -170,3 +171,31 @@ settingsRouter.get(
     res.json({ entries: list.rows, total: count.rows[0].n, page, pageSize });
   })
 );
+
+// --- Advertiser pricing and click destinations --------------------------------
+settingsRouter.get('/pricing', asyncHandler(async (_req, res) => res.json({ pricing: await getPricing() })));
+settingsRouter.put('/pricing', asyncHandler(async (req, res) => {
+  const pricing = await setPricing(req.body);
+  audit(req, 'pricing.updated', 'app_settings', 'pricing', pricing);
+  res.json({ pricing });
+}));
+
+settingsRouter.get('/blocked-click-domains', asyncHandler(async (_req, res) => {
+  const { rows } = await query('SELECT hostname, note, created_at FROM blocked_click_domains ORDER BY hostname');
+  res.json({ domains: rows });
+}));
+settingsRouter.post('/blocked-click-domains', asyncHandler(async (req, res) => {
+  const hostname = v.cleanHostname(req.body.hostname);
+  if (!hostname || hostname.startsWith('*.')) v.fail('hostname', 'Enter a hostname such as example.com. Its subdomains are included.');
+  const note = v.str(req.body, 'note', { required: false, max: 500 });
+  const { rows } = await query('INSERT INTO blocked_click_domains (hostname, note, created_by) VALUES ($1, $2, $3) RETURNING hostname, note', [hostname, note, req.user.id]);
+  audit(req, 'click_domain.blocked', 'blocked_click_domain', hostname, { note });
+  res.status(201).json({ domain: rows[0] });
+}));
+settingsRouter.delete('/blocked-click-domains/:hostname', asyncHandler(async (req, res) => {
+  const hostname = v.cleanHostname(req.params.hostname);
+  const { rowCount } = await query('DELETE FROM blocked_click_domains WHERE hostname = $1', [hostname]);
+  if (!rowCount) throw new HttpError(404, 'not_found', 'Blocked hostname not found');
+  audit(req, 'click_domain.removed', 'blocked_click_domain', hostname);
+  res.json({ ok: true });
+}));
