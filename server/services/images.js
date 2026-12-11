@@ -33,9 +33,10 @@ export async function inspectImage(buffer) {
     throw new ImageError('Image could not be read');
   }
   const pages = meta.pages || 1;
-  // For animations sharp reports the full strip height; pageHeight is one frame.
-  const height = pages > 1 && meta.pageHeight ? meta.pageHeight : meta.height;
-  return { mime: type.mime, ext: IMAGE_TYPES[type.mime], width: meta.width, height, animated: pages > 1 };
+  // Static dimensions are after EXIF orientation, as in the encoder below.
+  // For animations sharp reports the full strip height; use one frame.
+  const { width, height } = pages === 1 ? meta.autoOrient : { width: meta.width, height: meta.pageHeight || meta.height };
+  return { mime: type.mime, ext: IMAGE_TYPES[type.mime], width, height, animated: pages > 1 };
 }
 
 function encode(pipeline, mime) {

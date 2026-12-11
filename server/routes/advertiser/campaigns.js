@@ -197,7 +197,8 @@ campaignsRouter.post('/:id/submit', asyncHandler(async (req, res) => {
     const { rows } = await db.query(
       `SELECT cr.kind, cr.review_status, a.placements FROM campaign_creatives cc
          JOIN creatives cr ON cr.id = cc.creative_id LEFT JOIN video_assets a ON a.creative_id = cr.id
-        WHERE cc.campaign_id = $1 AND cr.org_id = $2 AND cr.status = 'active'`, [id, req.org.id]
+        WHERE cc.campaign_id = $1 AND cr.org_id = $2 AND cr.status = 'active'
+          AND (cr.kind = 'image' OR a.status NOT IN ('failed', 'archived'))`, [id, req.org.id]
     );
     const errors = checkCampaignForSubmit(c, rows);
     if (!checked.ok) errors.push(checked.message);

@@ -43,7 +43,7 @@ export async function checkClickUrl(raw) {
   let finalUrl;
   try {
     original = checkUrlShape(raw);
-    ({ finalUrl } = await safeFetch(original.href, { maxBytes: 5 * 1024 * 1024, allowLargeResponse: true }));
+    ({ finalUrl } = await safeFetch(original.href, { headersOnly: true }));
   } catch (err) {
     return { ok: false, message: err instanceof UrlGuardError ? err.message : 'Click URL could not be checked' };
   }

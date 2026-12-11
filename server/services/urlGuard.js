@@ -68,14 +68,15 @@ export async function resolvePublic(hostname, lookup = dns.lookup) {
   return answers[0];
 }
 
-function requestOnce(url, target, { timeoutMs, maxBytes, allowLargeResponse }) {
+function requestOnce(url, target, { timeoutMs, maxBytes, headersOnly, signal }) {
   return new Promise((resolve, reject) => {
     const req = https.request(
       url,
       {
         method: 'GET',
-        headers: { accept: allowLargeResponse ? '*/*' : 'image/*', 'user-agent': '55gms-ads/1.0 (+creative check)' },
+        headers: { accept: headersOnly ? '*/*' : 'image/*', 'user-agent': '55gms-ads/1.0 (+creative check)' },
         timeout: timeoutMs,
+        signal,
         // Pin the connection to the address that passed validation.
         lookup: (_host, options, cb) =>
           options?.all ? cb(null, [{ address: target.address, family: target.family }]) : cb(null, target.address, target.family),
@@ -83,17 +84,21 @@ function requestOnce(url, target, { timeoutMs, maxBytes, allowLargeResponse }) {
       (res) => {
         const status = res.statusCode || 0;
         if (status >= 300 && status < 400 && res.headers.location) {
-          res.resume();
+          res.destroy();
           return resolve({ redirect: res.headers.location });
         }
         if (status !== 200) {
-          res.resume();
+          res.destroy();
           return reject(new UrlGuardError(`URL responded with status ${status}`));
+        }
+        // A landing page check needs its final URL and HTTP status only.
+        if (headersOnly) {
+          res.destroy();
+          return resolve({});
         }
         function tooLarge() {
           res.destroy();
-          if (allowLargeResponse) resolve({ oversized: true });
-          else reject(new UrlGuardError('Image is larger than 2 MB'));
+          reject(new UrlGuardError('Image is larger than 2 MB'));
         }
         if (Number(res.headers['content-length']) > maxBytes) return tooLarge();
         const chunks = [];
@@ -116,17 +121,35 @@ function requestOnce(url, target, { timeoutMs, maxBytes, allowLargeResponse }) {
 
 // Fetches a public https URL, following at most `maxRedirects` redirects and
 // re-validating every hop.
-export async function safeFetch(raw, { allowedHosts = [], maxRedirects = 3, timeoutMs = 8000, maxBytes = 2 * 1024 * 1024, allowLargeResponse = false, lookup } = {}) {
-  let current = raw;
-  const deadline = Date.now() + timeoutMs * 2;
-  for (let hop = 0; hop <= maxRedirects; hop++) {
-    const url = checkUrlShape(current, { allowedHosts });
-    const target = await resolvePublic(url.hostname, lookup);
-    const left = deadline - Date.now();
-    if (left <= 0) throw new UrlGuardError('URL took too long to respond');
-    const result = await requestOnce(url, target, { timeoutMs: Math.min(timeoutMs, left), maxBytes, allowLargeResponse });
-    if (result.buffer || result.oversized) return { ...result, finalUrl: url.toString() };
-    current = new URL(result.redirect, url).toString();
+export async function safeFetch(raw, { allowedHosts = [], maxRedirects = 3, timeoutMs = 8000, maxBytes = 2 * 1024 * 1024, headersOnly = false, lookup } = {}) {
+  const controller = new AbortController();
+  async function fetchHops() {
+    let current = raw;
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+      const url = checkUrlShape(current, { allowedHosts });
+      const target = await resolvePublic(url.hostname, lookup);
+      controller.signal.throwIfAborted();
+      const result = await requestOnce(url, target, { timeoutMs, maxBytes, headersOnly, signal: controller.signal });
+      if (!result.redirect) return { ...result, finalUrl: url.toString() };
+      current = new URL(result.redirect, url).toString();
+    }
+    throw new UrlGuardError('URL redirects too many times');
   }
-  throw new UrlGuardError('URL redirects too many times');
+
+  // Socket inactivity timeouts alone don't bound DNS, redirects or a slow
+  // stream. Stop the request and return by the same deadline across all hops.
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new UrlGuardError('URL took too long to respond');
+      reject(err);
+      controller.abort(err);
+    }, timeoutMs * 2);
+    timer.unref();
+  });
+  try {
+    return await Promise.race([fetchHops(), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
