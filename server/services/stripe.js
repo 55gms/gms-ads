@@ -28,18 +28,56 @@ export function getStripe() {
   return client;
 }
 
+// Stripe errors carry their own statusCode and a raw message (an invalid key
+// answers 401 "Invalid API Key provided: sk_live_…"). Log the original and
+// surface a generic 502 so the client never sees Stripe's status or text, and
+// webhook failures are logged and retried by Stripe.
+export class BillingError extends HttpError {
+  constructor() {
+    super(502, 'billing_failed', 'The payment provider could not complete the request. Try again in a moment.');
+  }
+}
+
+const isStripeError = (err) => err instanceof Stripe.errors.StripeError;
+const isMissingCustomer = (err) => isStripeError(err) && err.code === 'resource_missing' && err.param === 'customer';
+
+function toBillingError(action, err) {
+  if (!isStripeError(err)) return err;
+  logger.error('stripe request failed', {
+    action,
+    type: err.type,
+    stripeCode: err.code,
+    param: err.param,
+    statusCode: err.statusCode,
+    requestId: err.requestId,
+    error: err.message,
+  });
+  return new BillingError();
+}
+
+async function callStripe(action, fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    throw toBillingError(action, err);
+  }
+}
+
 export function validTopUpAmount(amountCents) {
   if (!Number.isSafeInteger(amountCents)) return false;
   return TOP_UP_PRESETS.includes(amountCents) || (amountCents >= TOP_UP_MIN && amountCents <= TOP_UP_MAX);
 }
 
 // Creates the org's Stripe Customer the first time it buys credits. The
-// idempotency key makes two owners racing here end up with the same customer.
-async function ensureCustomer(stripe, org) {
+// idempotency key makes two owners racing here end up with the same customer;
+// `replaces` keeps a replacement for a deleted customer from reusing that key.
+async function ensureCustomer(stripe, org, replaces = null) {
   if (org.stripe_customer_id) return org.stripe_customer_id;
-  const customer = await stripe.customers.create(
-    { name: org.name, ...(org.billing_email ? { email: org.billing_email } : {}), metadata: { app: APP, org_id: org.id } },
-    { idempotencyKey: `customer:${org.id}` }
+  const customer = await callStripe('customers.create', () =>
+    stripe.customers.create(
+      { name: org.name, ...(org.billing_email ? { email: org.billing_email } : {}), metadata: { app: APP, org_id: org.id } },
+      { idempotencyKey: replaces ? `customer:${org.id}:replaces:${replaces}` : `customer:${org.id}` }
+    )
   );
   const { rows } = await query(
     `UPDATE advertiser_orgs SET stripe_customer_id = coalesce(stripe_customer_id, $2) WHERE id = $1 RETURNING stripe_customer_id`,
@@ -53,23 +91,39 @@ export async function createTopUpSession({ org, amountCents, user }) {
     throw new HttpError(400, 'invalid_amount', `Choose a preset or an amount between $${TOP_UP_MIN / 100} and $${(TOP_UP_MAX / 100).toLocaleString('en-US')}`);
   }
   const stripe = getStripe();
-  const customer = await ensureCustomer(stripe, org);
   const minute = Math.floor(Date.now() / 60_000);
-  const session = await stripe.checkout.sessions.create(
-    {
-      mode: 'payment',
-      customer,
-      client_reference_id: org.id,
-      line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: amountCents, product_data: { name: PRODUCT_NAME } } }],
-      metadata: { app: APP, org_id: org.id, user_id: user.id },
-      payment_intent_data: { metadata: { app: APP, org_id: org.id } },
-      success_url: `${config.publicBaseUrl}/advertise/billing?topup=success`,
-      cancel_url: `${config.publicBaseUrl}/advertise/billing?topup=cancelled`,
-      customer_update: { name: 'auto' },
-      billing_address_collection: 'auto',
-    },
-    { idempotencyKey: `topup:${org.id}:${user.id}:${amountCents}:${minute}` }
-  );
+  const key = `topup:${org.id}:${user.id}:${amountCents}:${minute}`;
+  const create = (customer, idempotencyKey) =>
+    stripe.checkout.sessions.create(
+      {
+        mode: 'payment',
+        customer,
+        client_reference_id: org.id,
+        line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: amountCents, product_data: { name: PRODUCT_NAME } } }],
+        metadata: { app: APP, org_id: org.id, user_id: user.id },
+        payment_intent_data: { metadata: { app: APP, org_id: org.id } },
+        success_url: `${config.publicBaseUrl}/advertise/billing?topup=success`,
+        cancel_url: `${config.publicBaseUrl}/advertise/billing?topup=cancelled`,
+        customer_update: { name: 'auto' },
+        billing_address_collection: 'auto',
+      },
+      { idempotencyKey }
+    );
+
+  const customer = await ensureCustomer(stripe, org);
+  let session;
+  try {
+    session = await create(customer, key);
+  } catch (err) {
+    if (!isMissingCustomer(err)) throw toBillingError('checkout.sessions.create', err);
+    // The customer was deleted in the Stripe dashboard: forget it and make a
+    // new one, once. Other requests racing here reach the same replacement.
+    logger.warn('stripe customer missing, replacing it', { orgId: org.id, customer });
+    await query('UPDATE advertiser_orgs SET stripe_customer_id = NULL WHERE id = $1 AND stripe_customer_id = $2', [org.id, customer]);
+    const fresh = await query('SELECT stripe_customer_id FROM advertiser_orgs WHERE id = $1', [org.id]);
+    const replacement = await ensureCustomer(stripe, { ...org, stripe_customer_id: fresh.rows[0].stripe_customer_id }, customer);
+    session = await callStripe('checkout.sessions.create', () => create(replacement, `${key}:${replacement}`));
+  }
   return { url: session.url };
 }
 
@@ -77,7 +131,14 @@ export async function createTopUpSession({ org, amountCents, user }) {
 export async function listReceipts(org) {
   if (!org.stripe_customer_id) return [];
   const stripe = getStripe();
-  const charges = await stripe.charges.list({ customer: org.stripe_customer_id, limit: 50 });
+  let charges;
+  try {
+    charges = await stripe.charges.list({ customer: org.stripe_customer_id, limit: 50 });
+  } catch (err) {
+    // Deleted in the Stripe dashboard: no receipts; the next top-up replaces it.
+    if (isMissingCustomer(err)) return [];
+    throw toBillingError('charges.list', err);
+  }
   return charges.data
     .filter((c) => c.paid && c.receipt_url)
     .map((c) => ({
@@ -107,7 +168,7 @@ async function chargeMetadata(stripe, charge) {
   const pi = charge.payment_intent;
   if (!pi) return charge.metadata || {};
   if (typeof pi === 'object') return pi.metadata || {};
-  const intent = await stripe.paymentIntents.retrieve(pi);
+  const intent = await callStripe('paymentIntents.retrieve', () => stripe.paymentIntents.retrieve(pi));
   return intent.metadata || {};
 }
 
@@ -184,7 +245,7 @@ async function onChargeRefunded(stripe, charge) {
 async function onDisputeCreated(stripe, dispute) {
   const chargeId = typeof dispute.charge === 'string' ? dispute.charge : dispute.charge?.id;
   if (!chargeId) return;
-  const charge = await stripe.charges.retrieve(chargeId, { expand: ['payment_intent'] });
+  const charge = await callStripe('charges.retrieve', () => stripe.charges.retrieve(chargeId, { expand: ['payment_intent'] }));
   const meta = await chargeMetadata(stripe, charge);
   if (meta.app !== APP) return;
   const orgId = meta.org_id;
