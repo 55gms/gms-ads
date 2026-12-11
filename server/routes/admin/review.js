@@ -24,7 +24,7 @@ reviewRouter.get('/', asyncHandler(async (_req, res) => {
   const [campaigns, assets] = await Promise.all([
     query(`SELECT c.*, c.updated_at::text AS review_version FROM campaigns c
       WHERE c.org_id IS NOT NULL AND ${campaignPending} ORDER BY c.submitted_at NULLS LAST, c.id`),
-    query(`SELECT cr.*, to_jsonb(a) AS asset,
+    query(`SELECT cr.*, cr.xmin::text AS review_version, to_jsonb(a) AS asset,
         ARRAY(SELECT c.id FROM campaign_creatives cc JOIN campaigns c ON c.id = cc.campaign_id
           WHERE cc.creative_id = cr.id AND c.org_id = cr.org_id AND ${campaignPending}) AS campaign_ids
       FROM creatives cr LEFT JOIN video_assets a ON a.creative_id = cr.id
@@ -73,8 +73,8 @@ for (const table of ['campaigns', 'creatives']) {
         [id, statuses[decision], note, version]);
       } else {
         update = await db.query(`UPDATE creatives cr SET review_status = $2, review_note = $3
-          WHERE cr.id = $1 AND ${creativePending} AND ($2 <> 'approved' OR cr.kind = 'image' OR EXISTS (
-            SELECT 1 FROM video_assets a WHERE a.creative_id = cr.id AND a.status = 'ready')) RETURNING review_status`, [id, statuses[decision], note]);
+          WHERE cr.id = $1 AND ${creativePending} AND ($4::text IS NULL OR cr.xmin::text = $4) AND ($2 <> 'approved' OR cr.kind = 'image' OR EXISTS (
+            SELECT 1 FROM video_assets a WHERE a.creative_id = cr.id AND a.status = 'ready')) RETURNING review_status`, [id, statuses[decision], note, version]);
       }
       if (!update.rowCount) throw new HttpError(409, 'review_changed', 'This item has changed or is not ready for review. Refresh the queue.');
       if (decision === 'approve') await db.query('UPDATE advertiser_orgs SET reviewed_at = now() WHERE id = $1 AND reviewed_at IS NULL', [org.rows[0].id]);

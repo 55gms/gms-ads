@@ -1,5 +1,7 @@
 import { config } from '../config.js';
-import { query } from '../db/pool.js';
+import { query, tx } from '../db/pool.js';
+import { reserveCreative } from './advertiser/org.js';
+import { checkAnimation } from './review/checks.js';
 import { storage } from '../storage/index.js';
 import { ImageError, inspectImage, processUpload } from './images.js';
 import { safeFetch } from './urlGuard.js';
@@ -22,15 +24,39 @@ async function sizeById(sizeId) {
 export async function createFromUpload({ buffer, sizeId, resize, altText, campaignId, userId }) {
   const size = await sizeById(sizeId);
   const image = await processUpload(buffer, { width: size.width, height: size.height, resize, maxBytes: config.maxUploadBytes });
+  return insertUpload({ query }, { image, size, altText, campaignId, userId });
+}
+
+export async function createFromUploadAuto({ buffer, orgId, userId, altText = '' }) {
+  const info = await inspectImage(buffer);
+  const { rows: sizes } = await query('SELECT id, width, height FROM ad_sizes ORDER BY width, height');
+  const match = (scale) => sizes.find((s) => s.width * scale === info.width && s.height * scale === info.height);
+  const size = match(1) || match(2);
+  if (!size) {
+    const accepted = sizes.map((s) => `${s.width}×${s.height}`).join(', ');
+    throw new ImageError(`This image is ${info.width}×${info.height}. Accepted sizes: ${accepted} (or 2×).`, 'unknown_size');
+  }
+  if (info.animated) {
+    const problem = await checkAnimation(buffer);
+    if (problem) throw new ImageError(problem, 'animation_too_long');
+  }
+  const image = await processUpload(buffer, { ...size, resize: true, maxBytes: config.maxUploadBytes });
+  return tx(async (db) => {
+    await reserveCreative(db, orgId);
+    return insertUpload(db, { image, size, altText, campaignId: null, orgId, userId });
+  });
+}
+
+async function insertUpload(db, { image, size, altText, campaignId, orgId = null, userId }) {
   const key = mediaKey(image.sha256, image.ext);
   // Content-addressed: an identical file is already there and never changes.
   if (!(await storage.exists(key))) await storage.put(key, image.buffer);
   const webpKey = mediaKey(image.sha256, 'webp');
   if (image.webp && !(await storage.exists(webpKey))) await storage.put(webpKey, image.webp);
-  const { rows } = await query(
-    `INSERT INTO creatives (campaign_id, size_id, source, file_path, sha256, has_webp, width, height, mime, bytes, alt_text, created_by)
-     VALUES ($1, $2, 'upload', $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
-    [campaignId, size.id, key, image.sha256, Boolean(image.webp), image.width, image.height, image.mime, image.buffer.length, altText, userId]
+  const { rows } = await db.query(
+    `INSERT INTO creatives (campaign_id, size_id, source, file_path, sha256, has_webp, width, height, mime, bytes, alt_text, created_by, org_id, review_status)
+     VALUES ($1, $2, 'upload', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
+    [campaignId, size.id, key, image.sha256, Boolean(image.webp), image.width, image.height, image.mime, image.buffer.length, altText, userId, orgId, orgId ? 'in_review' : 'approved']
   );
   return { creative: rows[0], resized: image.resized };
 }

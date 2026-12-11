@@ -9,6 +9,8 @@ import { adminLimiter } from '../../middleware/rateLimit.js';
 import { getPricing } from '../../services/paid.js';
 import { TOP_UP_MAX, TOP_UP_MIN, TOP_UP_PRESETS } from '../../services/stripe.js';
 import { billingRouter } from './billing.js';
+import { creativesRouter } from './creatives.js';
+import { campaignsRouter } from './campaigns.js';
 import { orgsRouter } from './orgs.js';
 import { advertiserStats } from './stats.js';
 import { teamRouter } from './team.js';
@@ -62,3 +64,10 @@ advertiserRouter.use(orgsRouter);
 advertiserRouter.use(teamRouter);
 advertiserRouter.use(advertiserStats);
 advertiserRouter.use('/orgs/:orgId/billing', loadOrg('viewer'), billingRouter);
+
+advertiserRouter.get('/sites', asyncHandler(async (_req, res) => {
+  const { rows: sites } = await query('SELECT id, hostname FROM domains WHERE enabled ORDER BY hostname');
+  res.json({ sites });
+}));
+advertiserRouter.use('/orgs/:orgId/creatives', loadOrg('viewer'), creativesRouter);
+advertiserRouter.use('/orgs/:orgId/campaigns', loadOrg('viewer'), campaignsRouter);
