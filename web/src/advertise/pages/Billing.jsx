@@ -16,6 +16,7 @@ export default function Billing() {
   const [params] = useSearchParams();
   const success = params.get('topup') === 'success';
   const { revalidate } = useRevalidator();
+  const [arrivalBalance] = useState(org.balance_cents);
   const [amount, setAmount] = useState('25');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
@@ -28,29 +29,34 @@ export default function Billing() {
   const reloadReceipts = receipts.refresh;
   useEffect(() => {
     if (!success) return;
-    let active = true;
-    let timer;
-    let attempts = 0;
-    const baseline = org.balance_cents;
-    async function poll() {
-      attempts += 1;
+    const controller = new AbortController();
+    let pending = false;
+    let ticks = 0;
+    const timer = setInterval(async () => {
+      ticks += 1;
+      if (ticks >= 10) clearInterval(timer);
+      if (pending) return;
+      pending = true;
       try {
-        const { data } = await http.get(api('/billing'));
-        if (!active) return;
-        if (data.balanceCents !== baseline) {
+        const { data } = await http.get(api('/billing'), { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (data.balanceCents !== arrivalBalance) {
+          clearInterval(timer);
           reload();
           reloadReceipts();
           revalidate();
-          return;
         }
       } catch (err) {
-        if (active) setProblem(errorMessage(err));
+        if (!controller.signal.aborted) setProblem(errorMessage(err));
+      } finally {
+        pending = false;
       }
-      if (active && attempts < 10) timer = setTimeout(poll, 3000);
-    }
-    timer = setTimeout(poll, 3000);
-    return () => { active = false; clearTimeout(timer); };
-  }, [api, success, org.balance_cents, reload, reloadReceipts, revalidate]);
+    }, 3000);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [api, success, arrivalBalance, reload, reloadReceipts, revalidate]);
   async function checkout(e) {
     e.preventDefault();
     setBusy(true);

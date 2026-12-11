@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { errorMessage, http } from '../../lib/api.js';
 import { useSearchParams } from 'react-router';
 import { num, pct, timezone } from '../../lib/format.js';
 import { buckets, rangeParams, readRange, resolveRange, writeRange } from '../../lib/range.js';
@@ -24,6 +26,8 @@ const metrics = [
 export default function Reports() {
   const api = useOrgApi();
   const [params, setParams] = useSearchParams();
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState('');
   const range = readRange(params);
   const resolved = resolveRange(range);
   const campaignId = params.get('campaignId') || '';
@@ -33,6 +37,25 @@ export default function Reports() {
   const campaigns = useRead(api('/campaigns'));
   const byTime = new Map(data?.series.map((v) => [+new Date(v.t), v]));
   const points = data ? buckets(resolved).map((t) => ({ impressions: 0, clicks: 0, spendCents: 0, ...byTime.get(+t), t })) : [];
+  async function downloadCsv() {
+    setDownloading(true);
+    setDownloadError('');
+    try {
+      const { data } = await http.get(api('/stats.csv?' + filters), { responseType: 'blob' });
+      const url = URL.createObjectURL(data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = '55gms-advertiser-report.csv';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setDownloadError(errorMessage(err, 'Could not download this report. Try again.'));
+    } finally {
+      setDownloading(false);
+    }
+  }
   return <>
     <PageHeader title="Reports" actions={<>
       <Select aria-label="Filter by campaign" value={campaignId} onChange={(e) => {
@@ -44,9 +67,9 @@ export default function Reports() {
         {campaigns.data?.campaigns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
       </Select>
       <DateRangePicker value={range} onChange={(r) => setParams(writeRange(params, r))} />
-      <Button as="a" href={api('/stats.csv?' + filters)}>Download CSV</Button>
+      <Button onClick={downloadCsv} loading={downloading}>Download CSV</Button>
     </>} />
-    {(error || campaigns.message) && <p role="alert" className="mb-4 text-red-text">{error || campaigns.message}</p>}
+    {(downloadError || error || campaigns.message) && <p role="alert" className="mb-4 text-red-text">{downloadError || error || campaigns.message}</p>}
     <Card title="Delivery and spend" description={resolved.label}>
       {data ? <LineChart points={points} series={series} granularity={resolved.granularity} rangeKey={filters.toString()} /> : <p>Loading report…</p>}
     </Card>

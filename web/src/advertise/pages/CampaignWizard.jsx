@@ -48,6 +48,7 @@ function Editor({ campaign, creativeData, siteData, refreshLibrary }) {
   const { config } = useAdvertiser();
   const navigate = useNavigate();
   const approved = campaign?.review_status === 'approved';
+  const priceLocked = approved || campaign?.review_status === 'in_review';
   const readOnly = org.role === 'viewer' || org.status !== 'active' || campaign?.review_status === 'in_review';
   const [form, setForm] = useState(() => initial(campaign));
   const [step, setStep] = useState(readOnly ? 4 : 0);
@@ -55,18 +56,17 @@ function Editor({ campaign, creativeData, siteData, refreshLibrary }) {
   const [uploading, setUploading] = useState(false);
   const [problems, setProblems] = useState([]);
   const saved = useRef({ id: campaign?.id, fields: campaign && payload(initial(campaign)) });
-  const formRef = useRef(null);
   const set = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
   const toggle = (key, value, on) => setForm((prev) => ({ ...prev, [key]: on ? [...new Set([...prev[key], value])] : prev[key].filter((entry) => entry !== value) }));
   const selected = creativeData.filter((item) => form.creativeIds.includes(item.id));
   const missing = common.filter((size) => !selected.some((item) => item.kind === 'image' && `${item.width}×${item.height}` === size));
   const amount = cents(form.budget);
-  const needsEstimate = !approved && [3, 4].includes(step) && amount > 0 && form.formats.length > 0;
+  const needsEstimate = !priceLocked && [3, 4].includes(step) && amount > 0 && form.formats.length > 0;
   const estimateUrl = needsEstimate ? api('/campaigns/estimate?') + new URLSearchParams({ formats: form.formats.join(','), budgetCents: String(amount) }) : null;
   const delayed = useDebounced(estimateUrl);
   const estimate = useRead(delayed);
-  const rate = approved ? Number(campaign.cpm_cents) : delayed === estimateUrl && estimate.data?.cpmCents;
-  const max = approved ? Math.floor(amount * 1000 / rate) : estimate.data?.maxImpressions;
+  const rate = priceLocked ? Number(campaign.cpm_cents) : delayed === estimateUrl && estimate.data?.cpmCents;
+  const max = priceLocked ? Math.floor(amount * 1000 / rate) : estimate.data?.maxImpressions;
   const estimateText = rate && amount > 0 ? `Up to ${num(max)} impressions at ${dollars(rate)} CPM` : '';
   const campaignsUrl = '/advertise/campaigns?org=' + org.id;
   const selectedHosts = siteData.filter((site) => form.domainIds.includes(site.id)).map((site) => site.hostname);
@@ -124,7 +124,7 @@ function Editor({ campaign, creativeData, siteData, refreshLibrary }) {
         className={'rounded-sm py-1 copy-13 ' + (step === index ? 'font-semibold underline underline-offset-4' : 'text-gray-900')}
         disabled={busy || uploading || (!readOnly && index > step)} onClick={() => { setProblems([]); setStep(index); }}>{index + 1}. {name}</button></li>)}
     </ol>
-    <Card title={steps[step]}><form ref={formRef} onSubmit={advance}>
+    <Card title={steps[step]}><form onSubmit={advance}>
       <fieldset disabled={readOnly || busy} className="min-w-0 space-y-5">
         {step === 0 && <>
           <Field label="Campaign name">{(props) => <Input {...props} required maxLength={120} value={form.name} onChange={(event) => set('name', event.target.value)} />}</Field>
@@ -157,8 +157,8 @@ function Editor({ campaign, creativeData, siteData, refreshLibrary }) {
         </>}
         {step === 3 && <>
           <div className="grid max-w-xl gap-4 sm:grid-cols-2">
-            <Field label="Lifetime budget">{(props) => <Input {...props} prefix="$" type="number" step="0.01" min={Math.max(0.01, Number(campaign?.spent_cents || 0) / 100)} required value={form.budget} onChange={(event) => set('budget', event.target.value)} />}</Field>
-            <Field label="Daily budget" optional>{(props) => <Input {...props} prefix="$" type="number" step="0.01" min="0.01" value={form.daily} onChange={(event) => set('daily', event.target.value)} />}</Field>
+            <Field label="Lifetime budget" hint="At least $10 to submit for review.">{(props) => <Input {...props} prefix="$" type="number" step="0.01" min={Math.max(10, Number(campaign?.spent_cents || 0) / 100)} required value={form.budget} onChange={(event) => set('budget', event.target.value)} />}</Field>
+            <Field label="Daily budget" optional hint="At least $1, up to the lifetime budget.">{(props) => <Input {...props} prefix="$" type="number" step="0.01" min="1" max={form.budget || undefined} value={form.daily} onChange={(event) => set('daily', event.target.value)} />}</Field>
           </div>
           <p role="status" className="copy-14">{estimateText || (needsEstimate && !estimate.error ? 'Estimating delivery…' : '')}</p>
         </>}
