@@ -26,6 +26,7 @@ Browsers never talk to the ad server: the edge also serves uploaded images from 
 - **The API was exercised end to end against a real Postgres**: migration, creative upload and resize, media caching and WebP negotiation, manifest and 304, gzip batch ingestion, idempotent replay, rejected batches, stats queries, CSV export, roles, CSRF, and refresh-token rotation with reuse detection. The edge module was exercised against a fake ad server (dedupe, forged IDs, bots, local caps, outage spool, crash recovery, in-order resend). These were manual runs, not a kept suite.
 - **No automated tests.** The brief asked for a `node --test` suite; that was dropped on request, so there is no `npm test`.
 - **The dashboard has not been viewed in a browser.** It builds, lints, and is served in production; layout and motion have not been checked visually, and the Authometry sign-in round trip has not been completed by a person yet.
+- **Self-serve advertisers have not been exercised end to end.** The portal, 55GMS sign-in, Stripe top-ups, and the billing sweep build and lint, but no one has signed in, paid, or been charged yet. The flag is off in production.
 - **A development database** `gms-ads-dev-db` exists in Coolify (environment *ads-development*) and is exposed on a public port so it can be reached from a laptop. Make it private again in Coolify when it is not needed.
 
 ## Local development
@@ -79,6 +80,10 @@ docker compose up --build     # app on http://localhost:3000, Postgres, named vo
 | `EXTERNAL_IMAGE_HOSTS` | Allowed hosts for external creative URLs. Default `cdn.jsdelivr.net`. Empty allows any public https host |
 | `TRUST_PROXY` | Number of proxies in front of the app. `1` behind Coolify's proxy, so rate limits see real client IPs |
 | `EMBED_REPO`, `EMBED_VERSION`, `EMBED_SRI` | What the Snippet page generates. Falls back to `embed/dist/manifest.json` |
+| `ADVERTISER_PORTAL_ENABLED` | `true` turns on the self-serve advertiser portal. Default off (see below) |
+| `GMS_SIGNIN_URL`, `GMS_SIGNIN_PUBLIC_KEY` | 55GMS sign-in for advertisers |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Advertiser credit top-ups |
+| `SAFE_BROWSING_API_KEY` | Optional. Screens advertiser click URLs with Google Safe Browsing |
 
 Never put `AUTHOMETRY_TOKEN` (the management token) in the app's environment. The app does not use it.
 
@@ -112,6 +117,49 @@ In the 55GMS Stripe account, create a webhook endpoint `https://ads.lsjc.dev/str
 - `charge.dispute.created`
 
 Credits are added only by the webhook, never by the success redirect. A refund issued by hand in Stripe takes the refunded amount back from the balance (which can go negative). A dispute suspends the org.
+
+## Self-serve advertisers
+
+Outside advertisers can sign in with their 55GMS account at `/advertise`, buy credits with Stripe, upload creatives, and run campaigns that spend those credits at a fixed CPM. Every creative and click URL passes automated checks and then a manual review before it serves. Paid campaigns share inventory with house campaigns. The design is in `docs/superpowers/specs/2026-12-10-self-serve-advertisers-design.md`.
+
+**Nothing here has been exercised end to end yet.** Run the whole flow once against Stripe test mode before turning the flag on in production.
+
+### The flag
+
+`ADVERTISER_PORTAL_ENABLED=true` turns it on. While it is off, `/api/advertiser`, `/advertise/auth/*`, and `/stripe/webhook` answer 404 and nothing changes for house campaigns or the staff dashboard.
+
+### Sign-in keys
+
+55GMS signs a one-minute Ed25519 assertion; the ad server only holds the public key, so a leak of the ad server cannot forge a sign-in. Generate the pair once:
+
+```sh
+openssl genpkey -algorithm ed25519 -out ads-signin.pem
+openssl pkey -in ads-signin.pem -pubout
+```
+
+| Where | Variable | Value |
+|---|---|---|
+| 55GMS | `ADS_SIGNIN_PRIVATE_KEY` | Contents of `ads-signin.pem` (PKCS8 PEM, `\n` escapes allowed). The `/ads/authorize` route is mounted only when this is set |
+| 55GMS | `ADS_ADVERTISER_CALLBACKS` | `https://ads.lsjc.dev/advertise/auth/callback,http://localhost:3000/advertise/auth/callback` |
+| gms-ads | `GMS_SIGNIN_URL` | The full authorize URL on 55GMS, e.g. `https://<55GMS domain>/ads/authorize` |
+| gms-ads | `GMS_SIGNIN_PUBLIC_KEY` | The public key printed by the second command |
+
+Keep `ads-signin.pem` out of both repositories. The callback must match an `ADS_ADVERTISER_CALLBACKS` entry exactly; add one per ad server domain.
+
+### Stripe
+
+Set up the webhook endpoint described in [Stripe (advertiser credits)](#stripe-advertiser-credits). The 55GMS side of the same account ignores events tagged `metadata.app = "gms-ads"`, so deploy the 55GMS change before the first real top-up.
+
+### Before turning it on
+
+1. Deploy 55GMS with the `/ads/authorize` route and both `ADS_*` variables.
+2. Set the gms-ads variables above and the Stripe webhook.
+3. **Set CPM prices** in Settings → Pricing. A campaign locks in the highest CPM among its formats when it is submitted for review, so later price changes do not affect it.
+4. Set `ADVERTISER_PORTAL_ENABLED=true` and redeploy.
+
+### What is billed
+
+One billable impression is one impression as the edge already counts it: the signed serve id beacon, deduped and bot-filtered by the edge. A video impression counts when playback starts; finishing a rewarded video is not billed extra. There is no viewability measurement. A sweep runs every minute (and after each ingested batch), charges each paid campaign for impressions it has not been billed for yet, and records the charge in the credit ledger. Serving stops when a campaign's budget or the organization's balance runs out; overspend is bounded by about one manifest window.
 
 ## Deploying on Coolify
 
