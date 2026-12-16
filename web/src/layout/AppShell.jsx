@@ -1,10 +1,12 @@
 import { BookOpen, Check, ChevronsUpDown, Clock, LogOut, Monitor, Moon, Search, Sun, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Link, Outlet, isRouteErrorResponse, useNavigation, useRouteError } from 'react-router';
-import { errorMessage, http } from '../lib/api.js';
+import { Link, Outlet, isRouteErrorResponse, useNavigation, useRouteError, useRouteLoaderData } from 'react-router';
+import { api, errorMessage, get, http } from '../lib/api.js';
 import { cx } from '../lib/cx.js';
 import { useSession } from '../lib/session.js';
 import { setCommandOpen, setTheme, useTheme } from '../lib/stores.js';
+import { advertisersLoader } from '../pages/Advertisers.jsx';
+import { reviewLoader } from '../pages/Review.jsx';
 import { analyticsLoader } from '../pages/Analytics.jsx';
 import { campaignsLoader } from '../pages/Campaigns.jsx';
 import { creativesLoader } from '../pages/Creatives.jsx';
@@ -23,6 +25,8 @@ const TABS = [
   { to: '/campaigns', label: 'Campaigns', loader: campaignsLoader },
   { to: '/creatives', label: 'Creatives', loader: creativesLoader },
   { to: '/analytics', label: 'Analytics', loader: analyticsLoader },
+  { to: '/review', label: 'Review', loader: reviewLoader },
+  { to: '/advertisers', label: 'Advertisers', loader: advertisersLoader },
   { to: '/domains', label: 'Domains', loader: domainsLoader },
   { to: '/snippet', label: 'Snippet' },
   { to: '/settings', label: 'Settings', loader: membersLoader },
@@ -170,6 +174,21 @@ function Pending({ user }) {
   );
 }
 
+function StaffNavigation() {
+  const queue = useRouteLoaderData('review');
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    let active = true;
+    const refresh = () => get(api('/review/count')).then((result) => { if (active) setCount(result.count); }).catch(() => {});
+    refresh();
+    const timer = setInterval(refresh, 60_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [queue]);
+  const total = queue ? queue.campaigns.length + queue.creatives.length : count;
+  const tabs = TABS.map((tab) => tab.to === '/review' && total > 0 ? { ...tab, badge: total } : tab);
+  return <NavTabs tabs={tabs} onPrefetch={prefetch} />;
+}
+
 export function AppShell() {
   const { user } = useSession();
   const navigation = useNavigation();
@@ -185,7 +204,7 @@ export function AppShell() {
       <TopBar user={user} />
       <div className="border-b border-gray-400">
         <div className="mx-auto max-w-[1200px] px-4 md:px-6">
-          <NavTabs tabs={TABS} onPrefetch={prefetch} />
+          <StaffNavigation />
         </div>
       </div>
       <main id="main" aria-busy={navigation.state === 'loading'} className="mx-auto max-w-[1200px] px-4 pb-24 md:px-6">

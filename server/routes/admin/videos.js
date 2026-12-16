@@ -1,3 +1,4 @@
+import { houseCampaignId, requireHouseCreative } from './house.js';
 import { Router } from 'express';
 import * as v from '../../../shared/validators.js';
 import { config } from '../../config.js';
@@ -6,18 +7,15 @@ import { HttpError, asyncHandler } from '../../middleware/auth.js';
 import { uploadLimiter } from '../../middleware/rateLimit.js';
 import { audit } from '../../services/audit.js';
 import { checkUrlShape, resolvePublic } from '../../services/urlGuard.js';
-import { getAsset, playbackFor, syncAsset, uploadTicket } from '../../services/video/assets.js';
-import { createBunnyClient } from '../../services/video/bunny.js';
+import { createVideoUpload, videoPlacements as placements, getAsset, playbackFor, syncAsset, uploadTicket } from '../../services/video/assets.js';
 import { storageStatus, videoStorage } from '../../services/video/storage.js';
 import { invalidateVideoCache } from '../../services/video/sessions.js';
 
 const PLACEMENTS = ['video_embedded', 'video_fullscreen', 'video_rewarded'];
-const VIDEO_TYPES = /^video\/(mp4|webm|quicktime|x-matroska|x-msvideo|mpeg|ogg|3gpp)$/;
-
 const SELECT = `
   SELECT cr.id, cr.campaign_id, cr.title, cr.status AS creative_status, cr.created_at, c.name AS campaign_name, a.*
     FROM creatives cr JOIN video_assets a ON a.creative_id = cr.id LEFT JOIN campaigns c ON c.id = cr.campaign_id
-   WHERE cr.kind = 'video'`;
+   WHERE cr.org_id IS NULL AND cr.kind = 'video'`;
 
 async function present(row) {
   // Preview URLs are short-lived signed links, only for videos that can play.
@@ -55,15 +53,8 @@ const idParam = (req) => {
   return req.params.id;
 };
 
-function placements(body) {
-  if (body.placements === undefined) return undefined;
-  if (!Array.isArray(body.placements) || !body.placements.length || !body.placements.every((p) => PLACEMENTS.includes(p))) {
-    v.fail('placements', 'Pick at least one video placement');
-  }
-  return [...new Set(body.placements)];
-}
-
 export const videosRouter = Router();
+videosRouter.param('id', requireHouseCreative('video'));
 
 videosRouter.use((_req, _res, next) => next(config.video.enabled ? undefined : new HttpError(503, 'video_disabled', 'Video ads are switched off (VIDEO_ENABLED=false)')));
 
@@ -87,33 +78,13 @@ videosRouter.post(
   '/',
   uploadLimiter,
   asyncHandler(async (req, res) => {
-    if (!videoStorage('bunny').available()) throw new HttpError(503, 'bunny_unconfigured', 'Bunny Stream is not configured. Set the BUNNY_STREAM_* variables, or add a video by URL.');
-    const title = v.str(req.body, 'title', { min: 1, max: 120 });
-    const campaignId = v.uuid(req.body, 'campaignId', { required: false });
-    const fileSize = v.int(req.body, 'fileSize', { min: 1 });
-    const fileType = v.str(req.body, 'fileType', { max: 60 });
-    if (fileSize > config.video.maxUploadBytes) v.fail('fileSize', `Videos can be at most ${Math.round(config.video.maxUploadBytes / 1024 / 1024)} MB`);
-    if (!VIDEO_TYPES.test(fileType)) v.fail('fileType', 'Upload an MP4, WebM, MOV, or MKV video');
-    const place = placements(req.body) || PLACEMENTS;
-
-    const video = await createBunnyClient().createVideo(title);
-    if (!video?.guid) throw new HttpError(502, 'bunny_error', 'Bunny Stream did not return a video ID');
-    const creative = await tx(async (db) => {
-      const { rows } = await db.query(
-        `INSERT INTO creatives (campaign_id, kind, source, title, width, height, mime, bytes, created_by)
-         VALUES ($1, 'video', 'stream', $2, 0, 0, $3, $4, $5) RETURNING *`,
-        [campaignId, title, fileType, fileSize, req.user.id]
-      );
-      await db.query(
-        `INSERT INTO video_assets (creative_id, provider, provider_video_id, status, placements, upload_expires_at)
-         VALUES ($1, 'bunny', $2, 'uploading', $3, now() + interval '6 hours')`,
-        [rows[0].id, video.guid, place]
-      );
-      return rows[0];
+    const campaignId = await houseCampaignId(req.body);
+    const { creative, upload } = await createVideoUpload({
+      title: req.body.title, fileSize: req.body.fileSize, fileType: req.body.fileType, placements: req.body.placements,
+      campaignId, userId: req.user.id,
     });
-    const asset = await getAsset(creative.id);
-    audit(req, 'video.created', 'creative', creative.id, { title, bytes: fileSize, provider: 'bunny' });
-    res.status(201).json({ video: await one(creative.id), upload: { ...uploadTicket(asset), metadata: { filetype: fileType, title } } });
+    audit(req, 'video.created', 'creative', creative.id, { title: creative.title, bytes: creative.bytes, provider: 'bunny' });
+    res.status(201).json({ video: await one(creative.id), upload });
   })
 );
 
@@ -165,7 +136,7 @@ videosRouter.post(
     if (!(duration >= 1 && duration <= config.video.maxDurationSeconds)) v.fail('durationSeconds', `Enter the length in seconds, 1 to ${config.video.maxDurationSeconds}`);
     const width = v.int(req.body, 'width', { min: 16, max: 7680, required: false }) || 1280;
     const height = v.int(req.body, 'height', { min: 16, max: 4320, required: false }) || 720;
-    const campaignId = v.uuid(req.body, 'campaignId', { required: false });
+    const campaignId = await houseCampaignId(req.body);
     const place = placements(req.body) || PLACEMENTS;
     const hosts = config.video.externalHosts;
     let clean;
@@ -210,7 +181,7 @@ videosRouter.patch(
         sets.push(`title = $${params.length}`);
       }
       if (req.body.campaignId !== undefined) {
-        params.push(v.uuid(req.body, 'campaignId', { required: false }));
+        params.push(await houseCampaignId(req.body));
         sets.push(`campaign_id = $${params.length}`);
       }
       if (sets.length) {

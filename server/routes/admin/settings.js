@@ -4,6 +4,7 @@ import { revokeUserSessions } from '../../auth/session.js';
 import { query, tx } from '../../db/pool.js';
 import { HttpError, asyncHandler, requireRole } from '../../middleware/auth.js';
 import { generateSiteKey } from '../../middleware/siteKey.js';
+import { getPricing, setPricing } from '../../services/paid.js';
 import { audit } from '../../services/audit.js';
 
 export const settingsRouter = Router();
@@ -15,6 +16,7 @@ settingsRouter.get(
   asyncHandler(async (_req, res) => {
     const { rows } = await query(
       `SELECT id, email, name, avatar, role, status, created_at, last_login_at FROM users
+        WHERE kind = 'staff'
         ORDER BY (status = 'pending') DESC, created_at ASC`
     );
     res.json({ users: rows });
@@ -32,7 +34,7 @@ settingsRouter.patch(
     if (req.params.id === req.user.id) throw new HttpError(400, 'self', 'You cannot change your own access');
 
     const updated = await tx(async (db) => {
-      const { rows } = await db.query('SELECT id, email, role, status FROM users WHERE id = $1 FOR UPDATE', [req.params.id]);
+      const { rows } = await db.query("SELECT id, email, role, status FROM users WHERE id = $1 AND kind = 'staff' FOR UPDATE", [req.params.id]);
       const target = rows[0];
       if (!target) throw new HttpError(404, 'not_found', 'Member not found');
       // Only owners manage owners or hand out the owner role.
@@ -44,7 +46,7 @@ settingsRouter.patch(
         role,
         status,
       ]);
-      const owners = await db.query("SELECT count(*)::int AS n FROM users WHERE role = 'owner' AND status = 'active'");
+      const owners = await db.query("SELECT count(*)::int AS n FROM users WHERE kind = 'staff' AND role = 'owner' AND status = 'active'");
       if (owners.rows[0].n === 0) throw new HttpError(400, 'last_owner', 'There must be at least one active owner');
       return { before: target, after: next.rows[0] };
     });
@@ -169,3 +171,31 @@ settingsRouter.get(
     res.json({ entries: list.rows, total: count.rows[0].n, page, pageSize });
   })
 );
+
+// --- Advertiser pricing and click destinations --------------------------------
+settingsRouter.get('/pricing', asyncHandler(async (_req, res) => res.json({ pricing: await getPricing() })));
+settingsRouter.put('/pricing', asyncHandler(async (req, res) => {
+  const pricing = await setPricing(req.body);
+  audit(req, 'pricing.updated', 'app_settings', 'pricing', pricing);
+  res.json({ pricing });
+}));
+
+settingsRouter.get('/blocked-click-domains', asyncHandler(async (_req, res) => {
+  const { rows } = await query('SELECT hostname, note, created_at FROM blocked_click_domains ORDER BY hostname');
+  res.json({ domains: rows });
+}));
+settingsRouter.post('/blocked-click-domains', asyncHandler(async (req, res) => {
+  const hostname = v.cleanHostname(req.body.hostname);
+  if (!hostname || hostname.startsWith('*.')) v.fail('hostname', 'Enter a hostname such as example.com. Its subdomains are included.');
+  const note = v.str(req.body, 'note', { required: false, max: 500 });
+  const { rows } = await query('INSERT INTO blocked_click_domains (hostname, note, created_by) VALUES ($1, $2, $3) RETURNING hostname, note', [hostname, note, req.user.id]);
+  audit(req, 'click_domain.blocked', 'blocked_click_domain', hostname, { note });
+  res.status(201).json({ domain: rows[0] });
+}));
+settingsRouter.delete('/blocked-click-domains/:hostname', asyncHandler(async (req, res) => {
+  const hostname = v.cleanHostname(req.params.hostname);
+  const { rowCount } = await query('DELETE FROM blocked_click_domains WHERE hostname = $1', [hostname]);
+  if (!rowCount) throw new HttpError(404, 'not_found', 'Blocked hostname not found');
+  audit(req, 'click_domain.removed', 'blocked_click_domain', hostname);
+  res.json({ ok: true });
+}));

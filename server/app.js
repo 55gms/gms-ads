@@ -2,13 +2,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import helmet from 'helmet';
+import { advertiserAuthRouter } from './auth/advertiserRoutes.js';
 import { authRouter } from './auth/routes.js';
 import { config, rootDir } from './config.js';
 import { query } from './db/pool.js';
+import { requirePortal } from './middleware/advertiser.js';
 import { cookies } from './middleware/auth.js';
 import { errorHandler, notFound } from './middleware/errors.js';
+import { authLimiter } from './middleware/rateLimit.js';
+import { advertiserRouter } from './routes/advertiser/index.js';
 import { adminRouter } from './routes/admin/index.js';
 import { mediaRouter } from './routes/media.js';
+import { stripeRouter } from './routes/stripe.js';
 import { v1Router } from './routes/v1.js';
 import { videoRouter } from './routes/video.js';
 
@@ -36,7 +41,7 @@ export function createApp() {
           mediaSrc: ["'self'", 'blob:', 'https:'],
           fontSrc: ["'self'"],
           // Video uploads go from the browser straight to Bunny over TUS.
-          connectSrc: ["'self'", 'https://video.bunnycdn.com'],
+          connectSrc: ["'self'", 'https://video.bunnycdn.com', ...(config.bunny.cdnHost ? [new URL('https://' + config.bunny.cdnHost).origin] : [])],
           objectSrc: ["'none'"],
           baseUri: ["'self'"],
           formAction: ["'self'"],
@@ -58,14 +63,18 @@ export function createApp() {
     }
   });
 
+  // Stripe signs the raw body: mounted before cookies and any JSON parser.
+  app.use('/stripe', requirePortal, stripeRouter);
   app.use('/media', mediaRouter);
   app.use('/api/v1', v1Router);
   app.use('/api/v1', videoRouter);
 
   app.use(cookies);
   app.use('/auth', authRouter);
+  app.use('/advertise/auth', authLimiter, requirePortal, advertiserAuthRouter);
   app.use('/api/admin', adminRouter);
-  app.use(['/api', '/auth', '/media'], notFound);
+  app.use('/api/advertiser', advertiserRouter);
+  app.use(['/api', '/auth', '/media', '/advertise/auth', '/stripe'], notFound);
 
   // Built SPA: hashed assets are immutable, index.html is always revalidated.
   if (fs.existsSync(spaDir)) {

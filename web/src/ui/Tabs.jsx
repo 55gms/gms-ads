@@ -22,7 +22,7 @@ export function NavTabs({ tabs, onPrefetch }) {
   const { pathname } = useLocation();
   const active = tabs.findIndex((tab) => (tab.to === '/' ? pathname === '/' : pathname.startsWith(tab.to)));
   const [hovered, setHovered] = useState(-1);
-  const [refs, rects] = useRects(tabs.length, [pathname]);
+  const [refs, rects] = useRects(tabs.length, [pathname, tabs.map((tab) => tab.badge ?? '').join('|')]);
   const underline = rects[active];
   const highlight = rects[hovered];
 
@@ -52,7 +52,7 @@ export function NavTabs({ tabs, onPrefetch }) {
               cx('relative flex h-8 shrink-0 items-center rounded-sm px-3 copy-14 ease-hover max-md:h-11', isActive ? 'text-gray-1000' : 'text-gray-900 hover:text-gray-1000')
             }
           >
-            {tab.label}
+            {tab.label}{tab.badge != null && <span aria-label={`${tab.badge} pending`} className="ml-1.5 rounded-full bg-amber-soft px-1.5 copy-12 text-amber-text">{tab.badge}</span>}
           </NavLink>
         ))}
         {underline && (

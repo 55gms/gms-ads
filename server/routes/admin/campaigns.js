@@ -63,8 +63,8 @@ async function setRelations(db, campaignId, { domainIds, creativeIds }) {
     }
   }
   if (creativeIds) {
-    await db.query('UPDATE creatives SET campaign_id = NULL WHERE campaign_id = $1 AND NOT (id = ANY($2::uuid[]))', [campaignId, creativeIds]);
-    if (creativeIds.length) await db.query('UPDATE creatives SET campaign_id = $1 WHERE id = ANY($2::uuid[])', [campaignId, creativeIds]);
+    await db.query('UPDATE creatives SET campaign_id = NULL WHERE org_id IS NULL AND campaign_id = $1 AND NOT (id = ANY($2::uuid[]))', [campaignId, creativeIds]);
+    if (creativeIds.length) await db.query('UPDATE creatives SET campaign_id = $1 WHERE org_id IS NULL AND id = ANY($2::uuid[])', [campaignId, creativeIds]);
   }
 }
 
@@ -87,7 +87,7 @@ async function withCreatives(campaigns) {
   const { rows } = await query(
     `SELECT cr.*, s.width AS size_width, s.height AS size_height, a.status AS video_status, a.duration_seconds, a.placements
        FROM creatives cr LEFT JOIN ad_sizes s ON s.id = cr.size_id LEFT JOIN video_assets a ON a.creative_id = cr.id
-      WHERE cr.campaign_id = ANY($1::uuid[]) AND cr.status = 'active' ORDER BY cr.kind, s.width DESC, s.height DESC`,
+      WHERE cr.org_id IS NULL AND cr.campaign_id = ANY($1::uuid[]) AND cr.status = 'active' ORDER BY cr.kind, s.width DESC, s.height DESC`,
     [campaigns.map((c) => c.id)]
   );
   return campaigns.map((c) => ({
@@ -106,8 +106,8 @@ export const campaignsRouter = Router();
 
 campaignsRouter.get(
   '/',
-  asyncHandler(async (_req, res) => {
-    const { rows } = await query(`${LIST_SQL} ORDER BY c.created_at DESC`);
+  asyncHandler(async (req, res) => {
+    const { rows } = await query(`${LIST_SQL} WHERE c.org_id IS NULL OR $1 ORDER BY c.created_at DESC`, [req.query.include === 'paid']);
     res.json({ campaigns: await withCreatives(rows) });
   })
 );
@@ -115,7 +115,7 @@ campaignsRouter.get(
 campaignsRouter.get(
   '/:id',
   asyncHandler(async (req, res) => {
-    const { rows } = await query(`${LIST_SQL} WHERE c.id = $1`, [idParam(req)]);
+    const { rows } = await query(`${LIST_SQL} WHERE c.id = $1 AND c.org_id IS NULL`, [idParam(req)]);
     if (!rows[0]) throw new HttpError(404, 'not_found', 'Campaign not found');
     res.json({ campaign: (await withCreatives(rows))[0] });
   })
@@ -152,7 +152,7 @@ campaignsRouter.patch(
     const columns = Object.keys(fields);
     const campaign = await tx(async (db) => {
       const sets = columns.map((col, i) => `${col} = $${i + 2}`).concat('updated_at = now()');
-      const { rows } = await db.query(`UPDATE campaigns SET ${sets.join(', ')} WHERE id = $1 RETURNING *`, [id, ...columns.map((c) => fields[c])]);
+      const { rows } = await db.query(`UPDATE campaigns SET ${sets.join(', ')} WHERE id = $1 AND org_id IS NULL RETURNING *`, [id, ...columns.map((c) => fields[c])]);
       if (!rows[0]) throw new HttpError(404, 'not_found', 'Campaign not found');
       await setRelations(db, id, relations);
       return rows[0];
@@ -173,7 +173,7 @@ campaignsRouter.post(
                                 formats, skip_after_seconds, reward_watch_percent, premium_skip_seconds, created_by)
          SELECT left('Copy of ' || name, 120), click_url, weight, 'draft', starts_at, ends_at, total_impression_cap, daily_impression_cap, targeting_mode,
                 formats, skip_after_seconds, reward_watch_percent, premium_skip_seconds, $2
-           FROM campaigns WHERE id = $1 RETURNING *`,
+           FROM campaigns WHERE id = $1 AND org_id IS NULL RETURNING *`,
         [id, req.user.id]
       );
       if (!rows[0]) throw new HttpError(404, 'not_found', 'Campaign not found');
@@ -182,7 +182,7 @@ campaignsRouter.post(
       await db.query(
         `INSERT INTO creatives (campaign_id, size_id, source, external_url, file_path, sha256, has_webp, width, height, mime, bytes, alt_text, status, created_by)
          SELECT $2, size_id, source, external_url, file_path, sha256, has_webp, width, height, mime, bytes, alt_text, status, $3
-           FROM creatives WHERE campaign_id = $1 AND status = 'active' AND kind = 'image'`,
+           FROM creatives WHERE campaign_id = $1 AND org_id IS NULL AND status = 'active' AND kind = 'image'`,
         [id, rows[0].id, req.user.id]
       );
       return rows[0];
@@ -195,7 +195,7 @@ campaignsRouter.post(
 campaignsRouter.delete(
   '/:id',
   asyncHandler(async (req, res) => {
-    const { rows } = await query('DELETE FROM campaigns WHERE id = $1 RETURNING id, name', [idParam(req)]);
+    const { rows } = await query('DELETE FROM campaigns WHERE id = $1 AND org_id IS NULL RETURNING id, name', [idParam(req)]);
     if (!rows[0]) throw new HttpError(404, 'not_found', 'Campaign not found');
     invalidateVideoCache();
     audit(req, 'campaign.deleted', 'campaign', rows[0].id, { name: rows[0].name });

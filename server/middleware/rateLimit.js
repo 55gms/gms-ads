@@ -13,6 +13,7 @@ const options = (windowMs, limit, extra = {}) => ({
 export const authLimiter = rateLimit(options(15 * 60 * 1000, 60));
 export const adminLimiter = rateLimit(options(60 * 1000, 300));
 export const uploadLimiter = rateLimit(options(60 * 1000, 30));
+export const advertiserUploadLimiter = rateLimit(options(60 * 1000, 30, { keyGenerator: (req) => req.org.id }));
 export const publicLimiter = rateLimit(options(60 * 1000, 600));
 
 // Server-to-server routes are limited per site key, not per IP.

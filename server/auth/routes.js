@@ -11,7 +11,7 @@ import { endSession, rotateSession, startSession } from './session.js';
 
 const FIRST_USER_LOCK = 5519002;
 
-// Users are keyed on (iss, sub). The first account becomes owner; later ones
+// Users are keyed on (iss, sub). The first staff account becomes owner; later ones
 // wait for approval unless their verified email is listed in ADMIN_EMAILS.
 async function upsertUser(claims) {
   return tx(async (db) => {
@@ -19,11 +19,11 @@ async function upsertUser(claims) {
     const profile = [claims.email || null, claims.name || claims.preferred_username || null, claims.picture || null];
     const existing = await db.query(
       `UPDATE users SET email = $3, name = $4, avatar = $5, last_login_at = now()
-        WHERE iss = $1 AND sub = $2 RETURNING *`,
+        WHERE iss = $1 AND sub = $2 AND kind = 'staff' RETURNING *`,
       [claims.iss, claims.sub, ...profile]
     );
     if (existing.rows[0]) return existing.rows[0];
-    const { rows: count } = await db.query('SELECT count(*)::int AS n FROM users');
+    const { rows: count } = await db.query("SELECT count(*)::int AS n FROM users WHERE kind = 'staff'");
     let role = 'viewer';
     let status = 'pending';
     if (count[0].n === 0) {
@@ -34,8 +34,8 @@ async function upsertUser(claims) {
       status = 'active';
     }
     const created = await db.query(
-      `INSERT INTO users (iss, sub, email, name, avatar, role, status, last_login_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, now()) RETURNING *`,
+      `INSERT INTO users (iss, sub, email, name, avatar, role, status, kind, last_login_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'staff', now()) RETURNING *`,
       [claims.iss, claims.sub, ...profile, role, status]
     );
     await db.query(`INSERT INTO audit_log (user_id, action, entity_type, entity_id, detail) VALUES ($1::uuid, 'user.joined', 'user', $1::uuid::text, $2)`, [

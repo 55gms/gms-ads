@@ -1,7 +1,7 @@
 import { Ban, KeyRound, Plus, ScrollText, ServerCog, Trash2, UserCheck } from 'lucide-react';
 import { useState } from 'react';
 import { NavLink, Outlet, useLoaderData, useRevalidator, useSearchParams } from 'react-router';
-import { api, del, errorMessage, fieldErrors, get, patch, post } from '../lib/api.js';
+import { api, del, errorMessage, fieldErrors, get, http, invalidate, patch, post } from '../lib/api.js';
 import { cx } from '../lib/cx.js';
 import { absoluteTime, num, sizeLabel } from '../lib/format.js';
 import { useCanWrite, useSession } from '../lib/session.js';
@@ -18,6 +18,8 @@ const SECTIONS = [
   { to: 'sizes', label: 'Ad sizes' },
   { to: 'keys', label: 'API keys' },
   { to: 'providers', label: 'Ad providers' },
+  { to: 'pricing', label: 'Pricing' },
+  { to: 'blocked-click-domains', label: 'Blocked click domains' },
   { to: 'ingestion', label: 'Ingestion' },
   { to: 'audit', label: 'Audit log' },
 ];
@@ -445,4 +447,73 @@ export function AuditLog() {
       />
     </>
   );
+}
+
+// --- Advertiser settings -----------------------------------------------------
+
+const FORMATS = { banner: 'Banner', video_embedded: 'Embedded video', video_fullscreen: 'Fullscreen video', video_rewarded: 'Rewarded video' };
+export const pricingLoader = () => get(api('/settings/pricing'));
+export const blockedDomainsLoader = () => get(api('/settings/blocked-click-domains'));
+
+export function Pricing() {
+  const { pricing } = useLoaderData();
+  const canWrite = useCanWrite();
+  const revalidator = useRevalidator();
+  const [rates, setRates] = useState(() => Object.fromEntries(Object.keys(FORMATS).map((key) => [key, (pricing[key] / 100).toFixed(2)])));
+  const [share, setShare] = useState(pricing.paidShare);
+  const [saving, setSaving] = useState(false);
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const cents = Object.fromEntries(Object.entries(rates).map(([key, value]) => [key, Math.round(Number(value) * 100)]));
+      await http.put(api('/settings/pricing'), { ...cents, paidShare: share });
+      invalidate();
+      await revalidator.revalidate();
+      toast.success('Pricing saved');
+    } catch (err) { toast.error(errorMessage(err)); } finally { setSaving(false); }
+  };
+  return <>
+    <SectionHeader title="Pricing" description="Rates are in USD per 1,000 impressions. Campaigns lock in their rate when submitted." />
+    <form onSubmit={save} className="max-w-2xl space-y-5 rounded-md border border-gray-400 p-5">
+      <fieldset disabled={!canWrite || saving} className="grid gap-4 sm:grid-cols-2">
+        {Object.entries(FORMATS).map(([key, label]) => <Field key={key} label={label}>{(props) => <Input {...props} type="number" prefix="$" step="0.01" min="0.01" max="1000" required value={rates[key]} onChange={(e) => setRates({ ...rates, [key]: e.target.value })} />}</Field>)}
+      </fieldset>
+      <Field label={`Paid share · ${share}%`} hint="Share of eligible rotation weight assigned to paid campaigns when both paid and house campaigns are available.">{(props) => <input {...props} type="range" className="w-full" disabled={!canWrite || saving} min={0} max={100} value={share} onChange={(e) => setShare(Number(e.target.value))} />}</Field>
+      {canWrite && <Button type="submit" variant="primary" loading={saving}>Save pricing</Button>}
+    </form>
+  </>;
+}
+
+export function BlockedDomains() {
+  const { domains } = useLoaderData();
+  const canWrite = useCanWrite();
+  const revalidator = useRevalidator();
+  const [hostname, setHostname] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const change = async (remove) => {
+    setBusy(true);
+    try {
+      if (remove) await del(api(`/settings/blocked-click-domains/${encodeURIComponent(remove)}`));
+      else {
+        await post(api('/settings/blocked-click-domains'), { hostname, note });
+        setHostname(''); setNote('');
+      }
+      await revalidator.revalidate();
+      toast.success(remove ? 'Hostname removed' : 'Hostname blocked');
+    } catch (err) { toast.error(errorMessage(err)); } finally { setBusy(false); }
+  };
+  return <>
+    <SectionHeader title="Blocked click domains" description="New destination checks reject these hostnames and their subdomains." />
+    {canWrite && <form className="mb-4 grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]" onSubmit={(e) => { e.preventDefault(); change(); }}>
+      <Field label="Hostname">{(props) => <Input {...props} placeholder="example.com" value={hostname} onChange={(e) => setHostname(e.target.value)} required />}</Field>
+      <Field label="Reason" optional>{(props) => <Input {...props} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
+      <Button type="submit" variant="primary" disabled={busy || !hostname.trim()}>Block domain</Button>
+    </form>}
+    <Table rows={domains} rowKey="hostname" caption="Blocked click domains" empty="No hostnames blocked." columns={[
+      { key: 'hostname', header: 'Hostname', mono: true }, { key: 'note', header: 'Reason' },
+      canWrite && { key: 'actions', header: 'Actions', align: 'right', render: (d) => <Button size="sm" disabled={busy} onClick={() => change(d.hostname)}>Remove</Button> },
+    ].filter(Boolean)} />
+  </>;
 }

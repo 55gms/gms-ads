@@ -4,6 +4,7 @@
 
 import { hostMatchesAny, isHostname } from '../../shared/selection.js';
 import { isUuid } from '../../shared/validators.js';
+import { kickBillingSweep } from './billing.js';
 import { query, tx } from '../db/pool.js';
 
 const HOUR = 60 * 60 * 1000;
@@ -182,7 +183,7 @@ export async function ingestBatch(body, siteKey, now = Date.now()) {
     clicks += row.clicks;
   }
 
-  return tx(async (db) => {
+  const batch = await tx(async (db) => {
     // Claims the batchId. A concurrent or repeated delivery finds the
     // accepted row and returns it without touching the stats.
     const claimed = await db.query(
@@ -225,6 +226,8 @@ export async function ingestBatch(body, siteKey, now = Date.now()) {
     }
     return result(claimed.rows[0], false);
   });
+  if (!batch.replayed) kickBillingSweep();
+  return batch;
 }
 
 export const pruneIngestBatches = () => query("DELETE FROM ingest_batches WHERE received_at < now() - interval '90 days'");
