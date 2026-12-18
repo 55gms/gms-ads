@@ -71,7 +71,8 @@ export function checkCampaignForSubmit(campaign, creatives) {
   }
   const available = creatives.filter((c) => ['approved', 'in_review'].includes(c.review_status));
   for (const format of campaign.formats) {
-    const covered = available.some((c) => format === 'banner' ? c.kind === 'image' : c.kind === 'video' && c.placements?.includes(format));
+    const covered = available.some((c) =>
+      format === 'banner' ? c.kind === 'image' : format === 'audio' ? c.kind === 'audio' : c.kind === 'video' && c.placements?.includes(format));
     if (!covered) problems.push(`Attach an approved or pending creative for ${format}.`);
   }
   if (campaign.ends_at && new Date(campaign.ends_at).getTime() <= Date.now()) problems.push('Choose an end date in the future.');

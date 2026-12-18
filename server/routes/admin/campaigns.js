@@ -4,11 +4,12 @@ import { query, tx } from '../../db/pool.js';
 import { HttpError, asyncHandler } from '../../middleware/auth.js';
 import { audit } from '../../services/audit.js';
 import { imageUrlFor } from '../../services/creatives.js';
+import { audioUrlFor } from '../../services/audio.js';
 import { invalidateVideoCache } from '../../services/video/sessions.js';
 
 const STATUSES = ['draft', 'active', 'paused', 'ended'];
 const MODES = ['all', 'include', 'exclude'];
-const FORMATS = ['banner', 'video_embedded', 'video_fullscreen', 'video_rewarded'];
+const FORMATS = ['banner', 'video_embedded', 'video_fullscreen', 'video_rewarded', 'audio'];
 
 const idParam = (req) => {
   if (!v.isUuid(req.params.id)) throw new HttpError(404, 'not_found', 'Campaign not found');
@@ -40,6 +41,7 @@ function readCampaign(body, partial) {
   if (body.formats !== undefined) {
     if (!Array.isArray(body.formats) || !body.formats.length || !body.formats.every((f) => FORMATS.includes(f))) v.fail('formats', 'Pick at least one format');
     out.formats = [...new Set(body.formats)];
+    if (out.formats.includes('audio') && out.formats.length > 1) v.fail('formats', 'Audio campaigns cannot include other formats');
   }
   if (body.skipAfterSeconds !== undefined) out.skip_after_seconds = v.int(body, 'skipAfterSeconds', { min: 0, max: 60, required: false });
   if (body.rewardWatchPercent !== undefined) out.reward_watch_percent = v.int(body, 'rewardWatchPercent', { min: 50, max: 100 });
@@ -85,8 +87,10 @@ const LIST_SQL = `
 async function withCreatives(campaigns) {
   if (!campaigns.length) return campaigns;
   const { rows } = await query(
-    `SELECT cr.*, s.width AS size_width, s.height AS size_height, a.status AS video_status, a.duration_seconds, a.placements
+    `SELECT cr.*, s.width AS size_width, s.height AS size_height, a.status AS video_status, coalesce(a.duration_seconds, au.duration_seconds) AS duration_seconds,
+            a.placements, au.status AS audio_status, au.file_name
        FROM creatives cr LEFT JOIN ad_sizes s ON s.id = cr.size_id LEFT JOIN video_assets a ON a.creative_id = cr.id
+       LEFT JOIN audio_assets au ON au.creative_id = cr.id
       WHERE cr.org_id IS NULL AND cr.campaign_id = ANY($1::uuid[]) AND cr.status = 'active' ORDER BY cr.kind, s.width DESC, s.height DESC`,
     [campaigns.map((c) => c.id)]
   );
@@ -97,6 +101,8 @@ async function withCreatives(campaigns) {
       .map((cr) =>
         cr.kind === 'video'
           ? { id: cr.id, kind: 'video', title: cr.title, status: cr.video_status, duration_seconds: cr.duration_seconds, placements: cr.placements }
+          : cr.kind === 'audio'
+          ? { id: cr.id, kind: 'audio', title: cr.title, status: cr.audio_status, duration_seconds: Number(cr.duration_seconds), src: audioUrlFor(cr) }
           : { id: cr.id, kind: 'image', size: `${cr.size_width}x${cr.size_height}`, size_id: cr.size_id, alt_text: cr.alt_text, source: cr.source, image_url: imageUrlFor(cr) }
       ),
   }));

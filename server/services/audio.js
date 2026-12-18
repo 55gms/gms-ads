@@ -173,9 +173,10 @@ export async function createAudioCreative({ buffer, title, campaignId = null, or
        VALUES ($1, $2, $3, $4, $5, $6, 'ready') RETURNING *`,
       [creative.id, `${audio.sha256}.m4a`, audio.sha256, audio.buffer.length, audio.durationSeconds, audio.loudness]
     );
+    // In the transaction, so a bad companion leaves no creative behind.
+    if (companionId) await setCompanion(creative.id, companionId, { orgId, db });
     return { creative, asset };
   });
-  if (companionId) await setCompanion(result.creative.id, companionId, { orgId });
   return result;
 }
 
@@ -207,9 +208,10 @@ export function presentCompanion(row) {
   };
 }
 
-// SQL fragment: join it after `audio_assets a` to get presentCompanion's fields.
-export const COMPANION_JOIN = `
-  LEFT JOIN creatives comp ON comp.id = a.companion_creative_id AND comp.status = 'active' AND comp.review_status = 'approved'`;
+// SQL fragment: join it after `audio_assets <alias>` to get presentCompanion's fields.
+export const companionJoin = (alias = 'a') => `
+  LEFT JOIN creatives comp ON comp.id = ${alias}.companion_creative_id AND comp.status = 'active' AND comp.review_status = 'approved'`;
+export const COMPANION_JOIN = companionJoin();
 export const COMPANION_COLUMNS = `comp.id AS companion_id, comp.source AS companion_source, comp.external_url AS companion_external_url,
   comp.file_path AS companion_file_path, comp.width AS companion_width, comp.height AS companion_height`;
 

@@ -8,7 +8,7 @@ import { getPricing } from '../../services/paid.js';
 import { checkCampaignForSubmit, checkClickUrl } from '../../services/review/checks.js';
 import { invalidateVideoCache } from '../../services/video/sessions.js';
 
-const FORMATS = ['banner', 'video_embedded', 'video_fullscreen', 'video_rewarded'];
+const FORMATS = ['banner', 'video_embedded', 'video_fullscreen', 'video_rewarded', 'audio'];
 const notFound = () => new HttpError(404, 'not_found', 'Campaign not found');
 
 function idParam(req) {
@@ -18,6 +18,7 @@ function idParam(req) {
 
 function formats(value) {
   if (!Array.isArray(value) || !value.length || !value.every((f) => FORMATS.includes(f))) v.fail('formats', 'Pick at least one supported format.');
+  if (value.includes('audio') && new Set(value).size > 1) v.fail('formats', 'Audio campaigns cannot include other formats.');
   return [...new Set(value)];
 }
 
@@ -197,8 +198,9 @@ campaignsRouter.post('/:id/submit', asyncHandler(async (req, res) => {
     const { rows } = await db.query(
       `SELECT cr.kind, cr.review_status, a.placements FROM campaign_creatives cc
          JOIN creatives cr ON cr.id = cc.creative_id LEFT JOIN video_assets a ON a.creative_id = cr.id
+         LEFT JOIN audio_assets au ON au.creative_id = cr.id
         WHERE cc.campaign_id = $1 AND cr.org_id = $2 AND cr.status = 'active'
-          AND (cr.kind = 'image' OR a.status NOT IN ('failed', 'archived'))`, [id, req.org.id]
+          AND (cr.kind = 'image' OR a.status NOT IN ('failed', 'archived') OR au.status = 'ready')`, [id, req.org.id]
     );
     const errors = checkCampaignForSubmit(c, rows);
     if (!checked.ok) errors.push(checked.message);
