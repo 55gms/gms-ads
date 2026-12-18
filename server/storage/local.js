@@ -39,7 +39,8 @@ export function createLocalStorage(root) {
       try {
         const stat = await fsp.stat(target);
         if (!stat.isFile()) return null;
-        return { size: stat.size, stream: () => fs.createReadStream(target) };
+        // stream({ start, end }) reads an inclusive byte range when given one.
+        return { size: stat.size, stream: (range) => fs.createReadStream(target, range) };
       } catch (err) {
         if (err.code === 'ENOENT') return null;
         throw err;
