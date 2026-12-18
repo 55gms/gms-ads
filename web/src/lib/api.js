@@ -72,6 +72,7 @@ async function write(method, url, data, config) {
 
 export const post = (url, data, config) => write('post', url, data, config);
 export const patch = (url, data, config) => write('patch', url, data, config);
+export const put = (url, data, config) => write('put', url, data, config);
 export const del = (url, config) => write('delete', url, undefined, config);
 
 export const api = (path) => `/api/admin${path}`;

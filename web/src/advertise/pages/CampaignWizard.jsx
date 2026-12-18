@@ -10,6 +10,7 @@ import { Checkbox, RadioGroup } from '../../ui/Controls.jsx';
 import { Field, Input } from '../../ui/Field.jsx';
 import { Card, PageHeader } from '../../ui/Misc.jsx';
 import DropZone from '../components/DropZone.jsx';
+import { AudioPreview } from '../components/AudioPreview.jsx';
 import ReviewBadge from '../components/ReviewBadge.jsx';
 import SlotPreview from '../components/SlotPreview.jsx';
 import { advertiserApi, dollars, useAdvertiser, useOrg, useOrgApi } from '../session.js';
@@ -39,6 +40,7 @@ function payload(form) {
 }
 
 function includesFormat(item, formats) {
+  if (item.kind === 'audio') return formats.includes('audio');
   return item.kind === 'video' ? item.placements?.some((format) => formats.includes(format)) : formats.includes('banner');
 }
 
@@ -58,6 +60,11 @@ function Editor({ campaign, creativeData, siteData, refreshLibrary }) {
   const saved = useRef({ id: campaign?.id, fields: campaign && payload(initial(campaign)) });
   const set = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
   const toggle = (key, value, on) => setForm((prev) => ({ ...prev, [key]: on ? [...new Set([...prev[key], value])] : prev[key].filter((entry) => entry !== value) }));
+  // Audio campaigns are audio-only: picking audio clears the other formats, and the reverse.
+  const toggleFormat = (value, on) => setForm((prev) => ({
+    ...prev,
+    formats: !on ? prev.formats.filter((entry) => entry !== value) : value === 'audio' ? ['audio'] : [...new Set([...prev.formats.filter((entry) => entry !== 'audio'), value])],
+  }));
   const selected = creativeData.filter((item) => form.creativeIds.includes(item.id));
   const missing = common.filter((size) => !selected.some((item) => item.kind === 'image' && `${item.width}×${item.height}` === size));
   const amount = cents(form.budget);
@@ -132,14 +139,15 @@ function Editor({ campaign, creativeData, siteData, refreshLibrary }) {
         </>}
         {step === 1 && <>
           <fieldset className="flex flex-wrap gap-4"><legend className="pb-2 copy-13 font-medium">Ad formats</legend>
-            {Object.entries(FORMAT_LABELS).filter(([value]) => value === 'banner' || config.video.enabled || form.formats.includes(value)).map(([value, label]) =>
-              <Checkbox key={value} disabled={approved || readOnly} checked={form.formats.includes(value)} onChange={(on) => toggle('formats', value, on)}>{label}</Checkbox>)}
+            {Object.entries(FORMAT_LABELS).filter(([value]) => value === 'banner' || form.formats.includes(value) || (value === 'audio' ? config.audio?.enabled : config.video.enabled)).map(([value, label]) =>
+              <Checkbox key={value} disabled={approved || readOnly} checked={form.formats.includes(value)} onChange={(on) => toggleFormat(value, on)}>{label}</Checkbox>)}
           </fieldset>
+          {form.formats.includes('audio') && <p className="copy-13 text-gray-900">Audio ads play between songs in 55GMS Music, at most once per 15 minutes of listening, and cannot be skipped. They run alone, without other formats. Listeners can click only when the ad has a companion image; set one in the creative library.</p>}
           {!readOnly && <DropZone onBusy={setUploading} onUploaded={(item) => { toggle('creativeIds', item.id, true); refreshLibrary(); }} />}
           {form.formats.includes('banner') && missing.length > 0 && <p className="copy-13 text-gray-900">Missing common sizes · {missing.join(', ')}</p>}
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {creativeData.filter((item) => includesFormat(item, form.formats) || form.creativeIds.includes(item.id)).map((item) => <div key={item.id} className="space-y-2">
-              <SlotPreview creative={item} /><Checkbox checked={form.creativeIds.includes(item.id)} onChange={(on) => toggle('creativeIds', item.id, on)}>{item.title || item.alt_text || `${item.width}×${item.height} banner`}</Checkbox>
+              {item.kind === 'audio' ? <AudioPreview audio={{ ...item.audio, duration_seconds: item.duration_seconds }} title={item.title} /> : <SlotPreview creative={item} />}<Checkbox checked={form.creativeIds.includes(item.id)} onChange={(on) => toggle('creativeIds', item.id, on)}>{item.title || item.alt_text || `${item.width}×${item.height} banner`}</Checkbox>
               <div><ReviewBadge status={item.review_status} note={item.review_note} /></div>
             </div>)}
           </div>

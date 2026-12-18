@@ -43,6 +43,8 @@ export default function Campaigns() {
     </div> },
     { key: 'impressions', header: 'Impressions', render: (item) => num(item.impressions), align: 'right' },
     { key: 'clicks', header: 'Clicks', render: (item) => num(item.clicks), align: 'right' },
+    // Audio: the share of plays heard to the end. Video shows its own completion elsewhere.
+    { key: 'listen', header: 'Listen-through', align: 'right', render: (item) => item.formats?.includes('audio') && Number(item.plays) > 0 ? `${Math.round((Number(item.completes) / Number(item.plays)) * 100)}%` : '—' },
   ];
   if (canManage) columns.push({ key: 'actions', header: '', align: 'right', render: (item) => {
     const running = item.status === 'active';

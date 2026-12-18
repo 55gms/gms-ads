@@ -73,6 +73,10 @@ advertiserRouter.get(
           maxUploadBytes: config.video.maxUploadBytes,
           maxDurationSeconds: config.video.maxDurationSeconds,
         },
+        audio: {
+          enabled: config.video.enabled && config.audio.enabled,
+          maxUploadBytes: config.audio.maxUploadBytes,
+        },
       },
     });
   })

@@ -82,12 +82,13 @@ async function list(orgId, id = null) {
     `SELECT c.*,
             coalesce(b.impressions,0) + coalesce(v.starts,0) AS impressions,
             coalesce(b.clicks,0) + coalesce(v.clicks,0) AS clicks,
+            coalesce(v.starts,0) AS plays, coalesce(v.completes,0) AS completes,
             ARRAY(SELECT cc.creative_id FROM campaign_creatives cc JOIN creatives cr ON cr.id = cc.creative_id
                    WHERE cc.campaign_id = c.id AND cr.org_id = c.org_id AND cr.status = 'active') AS creative_ids,
             ARRAY(SELECT domain_id FROM campaign_domains WHERE campaign_id = c.id) AS domain_ids
        FROM campaigns c
        LEFT JOIN LATERAL (SELECT sum(impressions) AS impressions, sum(clicks) AS clicks FROM stats_hourly WHERE campaign_id = c.id) b ON true
-       LEFT JOIN LATERAL (SELECT sum(starts) AS starts, sum(clicks) AS clicks FROM video_stats_hourly WHERE campaign_id = c.id AND provider = 'first_party') v ON true
+       LEFT JOIN LATERAL (SELECT sum(starts) AS starts, sum(clicks) AS clicks, sum(completes) AS completes FROM video_stats_hourly WHERE campaign_id = c.id AND provider = 'first_party') v ON true
       WHERE c.org_id = $1 AND ($2::uuid IS NULL OR c.id = $2) ORDER BY c.created_at DESC`, [orgId, id]
   );
   return rows;

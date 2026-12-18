@@ -7,13 +7,18 @@ import { Button } from '../../ui/Button.jsx';
 import { useAdvertiser, useOrgApi } from '../session.js';
 
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'];
+const audioTypes = ['audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/aac', 'audio/wav', 'audio/x-wav', 'audio/wave', 'audio/ogg', 'audio/opus', 'audio/flac', 'audio/x-flac'];
 const videoTypes = ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-matroska', 'video/x-msvideo', 'video/mpeg', 'video/ogg', 'video/3gpp'];
+
+const isAudio = (file) => audioTypes.includes(file.type) || (!file.type && /\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i.test(file.name));
 
 function validate(file, config) {
   const video = videoTypes.includes(file.type);
-  if (!video && !imageTypes.includes(file.type)) return 'Choose a supported image or video file.';
+  const audio = isAudio(file);
+  if (!video && !audio && !imageTypes.includes(file.type)) return 'Choose a supported image, video, or audio file.';
   if (video && !config.video.enabled) return 'Video uploads are disabled.';
-  const limit = video ? config.video.maxUploadBytes : config.maxUploadBytes;
+  if (audio && !config.audio?.enabled) return 'Audio uploads are not available yet.';
+  const limit = video ? config.video.maxUploadBytes : audio ? config.audio.maxUploadBytes : config.maxUploadBytes;
   if (!file.size || file.size > limit) return `Choose a nonempty file no larger than ${bytes(limit)}.`;
   return '';
 }
@@ -44,7 +49,15 @@ export default function DropZone({ onUploaded, onBusy }) {
     update(id, { state: 'Uploading' });
     const progress = (fraction) => update(id, { percent: Math.min(99, Math.round(fraction * 100)) });
     let creative;
-    if (videoTypes.includes(file.type)) {
+    if (isAudio(file)) {
+      // Normalized on the server: a few seconds pass after the bytes arrive.
+      const data = new FormData();
+      data.append('title', file.name.replace(/\.[^.]+$/, '').slice(0, 120));
+      data.append('file', file);
+      ({ creative } = await post(api('/creatives/audio'), data, {
+        signal, onUploadProgress: ({ loaded, total }) => progress(loaded / (total || file.size)),
+      }));
+    } else if (videoTypes.includes(file.type)) {
       const ticket = await post(api('/creatives/videos'), {
         title: file.name.slice(0, 120), fileSize: file.size, fileType: file.type,
       }, { signal });
@@ -58,7 +71,7 @@ export default function DropZone({ onUploaded, onBusy }) {
       }));
     }
     if (signal.aborted) return;
-    update(id, { state: 'Uploaded', percent: 100, dimensions: creative.width > 0 ? `${creative.width}×${creative.height}` : 'Video processing' });
+    update(id, { state: 'Uploaded', percent: 100, dimensions: creative.kind === 'audio' ? `${Math.round(creative.duration_seconds)}s audio, in review` : creative.width > 0 ? `${creative.width}×${creative.height}` : 'Video processing' });
     onUploaded?.(creative);
   }
   function pump() {
@@ -101,8 +114,8 @@ export default function DropZone({ onUploaded, onBusy }) {
       onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
       onDrop={(event) => { event.preventDefault(); setDragging(false); receive(event.dataTransfer.files); }}>
       <div><p className="heading-16">Drop creative files here</p>
-        <p className="mt-1 copy-13 text-gray-900">PNG, JPEG, GIF, WebP, or AVIF up to {bytes(config.maxUploadBytes)}{config.video.enabled ? ` · Video up to ${bytes(config.video.maxUploadBytes)}` : ''}</p></div>
-      <input hidden ref={input} type="file" multiple accept={[...imageTypes, ...(config.video.enabled ? videoTypes : [])].join(',')} onChange={(event) => { receive(event.target.files); event.target.value = ''; }} />
+        <p className="mt-1 copy-13 text-gray-900">PNG, JPEG, GIF, WebP, or AVIF up to {bytes(config.maxUploadBytes)}{config.video.enabled ? ` · Video up to ${bytes(config.video.maxUploadBytes)}` : ''}{config.audio?.enabled ? ` · Audio ads (MP3, M4A, WAV, OGG, FLAC; 5 to 30 seconds) up to ${bytes(config.audio.maxUploadBytes)}` : ''}</p></div>
+      <input hidden ref={input} type="file" multiple accept={[...imageTypes, ...(config.video.enabled ? videoTypes : []), ...(config.audio?.enabled ? audioTypes : [])].join(',')} onChange={(event) => { receive(event.target.files); event.target.value = ''; }} />
       <Button icon={Upload} onClick={() => input.current.click()}>Choose files</Button>
     </div>
     {rows.length > 0 && <ul className="mt-2 divide-y divide-gray-400">
