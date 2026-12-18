@@ -27,6 +27,7 @@ Browsers never talk to the ad server: the edge also serves uploaded images from 
 - **No automated tests.** The brief asked for a `node --test` suite; that was dropped on request, so there is no `npm test`.
 - **The dashboard has not been viewed in a browser.** It builds, lints, and is served in production; layout and motion have not been checked visually, and the Authometry sign-in round trip has not been completed by a person yet.
 - **Self-serve advertisers have not been exercised end to end.** The portal, 55GMS sign-in, Stripe top-ups, and the billing sweep build and lint, but no one has signed in, paid, or been charged yet. The flag is off in production.
+- **Audio ads have not been exercised end to end.** Uploads (ffmpeg normalization), audio sessions, the edge relay with byte ranges, `audioBreak` in `video.min.js` 1.4.0, and the dashboards build and lint, but no audio ad has been uploaded or played yet. `AUDIO_ADS_ENABLED` is off in production. Design: `docs/superpowers/specs/2026-12-17-audio-ads-design.md`.
 - **A development database** `gms-ads-dev-db` exists in Coolify (environment *ads-development*) and is exposed on a public port so it can be reached from a laptop. Make it private again in Coolify when it is not needed.
 
 ## Local development
@@ -78,6 +79,9 @@ docker compose up --build     # app on http://localhost:3000, Postgres, named vo
 | `ADMIN_EMAILS` | Comma-separated emails approved as `admin` on first sign-in (verified emails only) |
 | `MEDIA_DIR` | Where uploads are stored. Default `/data/media`. Must be a persistent volume |
 | `EXTERNAL_IMAGE_HOSTS` | Allowed hosts for external creative URLs. Default `cdn.jsdelivr.net`. Empty allows any public https host |
+| `AUDIO_ADS_ENABLED` | `true` to serve audio ads between songs in 55GMS Music. Needs `VIDEO_ENABLED` too, since audio shares the video session routes. Uploads work while it is off |
+| `FFMPEG_PATH` | ffmpeg binary for audio uploads. Default `ffmpeg` (installed in the Docker image) |
+| `AUDIO_MAX_UPLOAD_BYTES` | Largest audio upload. Default 20 MB |
 | `TRUST_PROXY` | Number of proxies in front of the app. `1` behind Coolify's proxy, so rate limits see real client IPs |
 | `EMBED_REPO`, `EMBED_VERSION`, `EMBED_SRI` | What the Snippet page generates. Falls back to `embed/dist/manifest.json` |
 | `ADVERTISER_PORTAL_ENABLED` | `true` turns on the self-serve advertiser portal. Default off (see below) |
