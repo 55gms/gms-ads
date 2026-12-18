@@ -49,13 +49,14 @@ export async function videosLoader({ request }) {
   return { ...videos, campaigns: campaigns.campaigns, status };
 }
 
-// Images | Videos switch shared by both library pages.
+// Images | Videos | Audio switch shared by the library pages.
 export function LibraryTabs({ active }) {
   return (
     <nav aria-label="Creative type" className="mb-6 inline-flex rounded-sm bg-gray-100 p-0.5">
       {[
         { to: '/creatives', label: 'Images', key: 'images' },
         { to: '/creatives/videos', label: 'Videos', key: 'videos' },
+        { to: '/creatives/audio', label: 'Audio', key: 'audio' },
       ].map((tab) => (
         <Link
           key={tab.key}

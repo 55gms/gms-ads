@@ -2,6 +2,7 @@ import { Check, ExternalLink, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { useLoaderData, useRevalidator } from 'react-router';
 import SlotPreview from '../advertise/components/SlotPreview.jsx';
+import { AudioPreview } from '../advertise/components/AudioPreview.jsx';
 import { api, errorMessage, get, invalidate, post } from '../lib/api.js';
 import { absoluteTime } from '../lib/format.js';
 import { useCanWrite } from '../lib/session.js';
@@ -46,7 +47,7 @@ function Decision({ item, collection }) {
   return <div className="mt-4 space-y-3 border-t border-gray-400 pt-4">
     <Field label="Note to advertiser" hint="Required when rejecting or requesting changes.">{(p) => <Textarea {...p} value={note} rows={2} maxLength={2000} onChange={(e) => setNote(e.target.value)} />}</Field>
     <div className="flex flex-wrap gap-2">
-      <Button variant="primary" icon={Check} disabled={busy || (item.kind === 'video' && item.video_status !== 'ready')} onClick={() => decide('approve')}>Approve</Button>
+      <Button variant="primary" icon={Check} disabled={busy || (item.kind === 'video' && item.video_status !== 'ready') || (item.kind === 'audio' && item.audio?.status !== 'ready')} onClick={() => decide('approve')}>Approve</Button>
       <Button disabled={busy || !note.trim()} onClick={() => decide('changes')}>Request changes</Button>
       <Button variant="error" disabled={busy || !note.trim()} onClick={() => decide('reject')}>Reject</Button>
     </div>
@@ -65,7 +66,7 @@ function ReviewItem({ collection, item, canWrite }) {
           {!!item.review_flags?.length && <div><dt className="font-medium">Automated checks</dt><dd>{item.review_flags.map((flag) => <Badge key={flag} tone="amber">{flag === 'safe_browsing_unchecked' ? 'Safe Browsing unchecked' : flag.replaceAll('_', ' ')}</Badge>)}</dd></div>}
         </dl>}
         {creatives.map((creative) => <div key={creative.id}>
-          {creative.kind === 'video' && !creative.preview ? <p className="copy-13 text-gray-900">Video preview unavailable · {creative.video_status}</p> : <SlotPreview creative={creative} />}
+          {creative.kind === 'audio' ? <AudioPreview audio={creative.audio} title={creative.title} /> : creative.kind === 'video' && !creative.preview ? <p className="copy-13 text-gray-900">Video preview unavailable · {creative.video_status}</p> : <SlotPreview creative={creative} />}
         </div>)}
       </div>
       <div><Organization org={item.org} /></div>

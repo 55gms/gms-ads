@@ -37,7 +37,8 @@ export async function videoAnalyticsLoader({ request }) {
   const resolved = resolveRange(range);
   const filters = Object.fromEntries(FILTERS.filter((k) => sp.get(k)).map((k) => [k, sp.get(k)]));
   const by = BY.some((b) => b.value === sp.get('by')) ? sp.get('by') : 'provider';
-  const params = { ...rangeParams(resolved), ...filters, tz: timezone() };
+  // Audio ads share the event table; they have their own tab.
+  const params = { ...rangeParams(resolved), format: 'video', ...filters, tz: timezone() };
   const [summary, series, breakdown, campaigns] = await Promise.all([
     get(api('/stats/video/summary'), params),
     get(api('/stats/video/timeseries'), { ...params, granularity: resolved.granularity }),
@@ -60,6 +61,7 @@ export function AnalyticsTabs({ active }) {
       {[
         { to: '/analytics', label: 'Display', key: 'display' },
         { to: '/analytics/video', label: 'Video', key: 'video' },
+        { to: '/analytics/audio', label: 'Audio', key: 'audio' },
       ].map((tab) => (
         <Link
           key={tab.key}

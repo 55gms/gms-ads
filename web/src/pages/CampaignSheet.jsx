@@ -80,7 +80,7 @@ function validate(form) {
 // API field names mapped back to this form's field names.
 const SERVER_FIELDS = { totalImpressionCap: 'totalCap', dailyImpressionCap: 'dailyCap', skipAfterSeconds: 'skipAfter', premiumSkipSeconds: 'premiumSkip' };
 
-export function CampaignSheet({ open, campaign, creatives, videos = [], domains, onClose, onSaved }) {
+export function CampaignSheet({ open, campaign, creatives, videos = [], audio = [], domains, onClose, onSaved }) {
   const baseline = useMemo(() => (campaign ? fromCampaign(campaign) : EMPTY), [campaign]);
   // Autosaved locally so a closed tab or accidental navigation loses nothing.
   const [form, setForm, clearDraft] = useLocalDraft(`campaign-draft:${campaign?.id || 'new'}`, baseline);
@@ -115,7 +115,13 @@ export function CampaignSheet({ open, campaign, creatives, videos = [], domains,
   // Videos this campaign can use: its own plus unattached ones not archived.
   const usableVideos = useMemo(() => videos.filter((v) => v.status !== 'archived' && v.status !== 'failed' && (!v.campaign_id || v.campaign_id === campaign?.id)), [videos, campaign]);
   const hasVideo = form.formats.some((f) => VIDEO_FORMATS.includes(f));
-  const toggleFormat = (f) => set('formats')(form.formats.includes(f) ? form.formats.filter((x) => x !== f) : [...form.formats, f]);
+  const isAudio = form.formats.includes('audio');
+  // Audio campaigns are audio-only: picking audio clears the rest, and the reverse.
+  const toggleFormat = (f) => {
+    if (form.formats.includes(f)) return set('formats')(form.formats.filter((x) => x !== f));
+    set('formats')(f === 'audio' ? ['audio'] : [...form.formats.filter((x) => x !== 'audio'), f]);
+  };
+  const usableAudio = useMemo(() => audio.filter((a) => a.status === 'ready' && (!a.campaign_id || a.campaign_id === campaign?.id)), [audio, campaign]);
 
   const toggleCreative = (id) => set('creativeIds')(form.creativeIds.includes(id) ? form.creativeIds.filter((x) => x !== id) : [...form.creativeIds, id]);
 
@@ -205,7 +211,7 @@ export function CampaignSheet({ open, campaign, creatives, videos = [], domains,
 
           <fieldset>
             <legend className="copy-13 font-medium text-gray-900">Formats</legend>
-            <p className="mt-1 copy-13 text-gray-900">Where this campaign may appear. Video never autoplays; viewers start it themselves.</p>
+            <p className="mt-1 copy-13 text-gray-900">Where this campaign may appear. Video never autoplays; viewers start it themselves. Audio plays between songs in 55GMS Music and cannot be combined with other formats.</p>
             <div className="mt-2 grid gap-1 sm:grid-cols-2">
               {Object.entries(FORMAT_LABELS).map(([value, label]) => (
                 <Checkbox key={value} checked={form.formats.includes(value)} onChange={() => toggleFormat(value)}>
@@ -331,6 +337,34 @@ export function CampaignSheet({ open, campaign, creatives, videos = [], domains,
                         {video.title}{' '}
                         <span className="copy-13 text-gray-900">
                           · {video.status === 'ready' ? `${Math.round(video.duration_seconds || 0)}s` : video.status} · {video.placements.map((p) => FORMAT_LABELS[p].replace(' video', '')).join(', ')}
+                        </span>
+                      </span>
+                    </Checkbox>
+                  ))}
+                </div>
+              )}
+            </fieldset>
+          )}
+          {isAudio && (
+            <fieldset>
+              <legend className="copy-13 font-medium text-gray-900">Audio ads</legend>
+              <p className="mt-1 copy-13 text-gray-900">Played between songs once per 15 minutes of listening, never skippable, never to Premium listeners. The click URL is used only when the ad has a companion image.</p>
+              {usableAudio.length === 0 ? (
+                <p className="mt-3 rounded-md border border-dashed border-gray-400 p-4 copy-13 text-gray-900">
+                  No audio ads available.{' '}
+                  <Link to="/creatives/audio" className="text-blue-text underline-offset-2 hover:underline">
+                    Upload an audio ad
+                  </Link>{' '}
+                  first; your draft is kept.
+                </p>
+              ) : (
+                <div className="mt-3 flex flex-col gap-1">
+                  {usableAudio.map((item) => (
+                    <Checkbox key={item.id} checked={form.creativeIds.includes(item.id)} onChange={() => toggleCreative(item.id)}>
+                      <span className="min-w-0">
+                        {item.title}{' '}
+                        <span className="copy-13 text-gray-900">
+                          · {Math.round(item.duration_seconds || 0)}s{item.companion ? ' · with companion' : ''}
                         </span>
                       </span>
                     </Checkbox>

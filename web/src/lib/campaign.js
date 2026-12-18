@@ -21,4 +21,5 @@ export const FORMAT_LABELS = {
   video_embedded: 'Embedded video',
   video_fullscreen: 'Full-screen video',
   video_rewarded: 'Rewarded video',
+  audio: 'Audio between songs',
 };

@@ -16,14 +16,15 @@ import { Table } from '../ui/Table.jsx';
 import { CampaignSheet } from './CampaignSheet.jsx';
 
 export async function campaignsLoader() {
-  const [campaigns, creatives, domains, videos] = await Promise.all([
+  const [campaigns, creatives, domains, videos, audio] = await Promise.all([
     get(api('/campaigns')),
     get(api('/creatives')),
     get(api('/domains/all')),
     // Video can be switched off on the server; image campaigns work either way.
     get(api('/videos')).catch(() => ({ videos: [] })),
+    get(api('/audio')).catch(() => ({ audio: [] })),
   ]);
-  return { campaigns: campaigns.campaigns, creatives: creatives.creatives, domains: domains.domains, videos: videos.videos };
+  return { campaigns: campaigns.campaigns, creatives: creatives.creatives, domains: domains.domains, videos: videos.videos, audio: audio.audio };
 }
 
 function Caps({ campaign }) {
@@ -240,6 +241,7 @@ export function Campaigns() {
         campaign={held.campaign}
         creatives={data.creatives}
         videos={data.videos}
+        audio={data.audio}
         domains={data.domains}
         onClose={closeSheet}
         onSaved={async (saved, created) => {

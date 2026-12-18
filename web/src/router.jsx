@@ -14,7 +14,9 @@ import { SignIn } from './pages/SignIn.jsx';
 import { Snippet } from './pages/Snippet.jsx';
 import { Providers, providersLoader } from './pages/Providers.jsx';
 import { VideoAnalytics, videoAnalyticsLoader } from './pages/VideoAnalytics.jsx';
+import { AudioAnalytics, audioAnalyticsLoader } from './pages/AudioAnalytics.jsx';
 import { Videos, videosLoader } from './pages/Videos.jsx';
+import { Audio, audioLoader } from './pages/Audio.jsx';
 
 // Signed-out visitors go to the sign-in page and come back afterwards.
 async function rootLoader({ request }) {
@@ -50,8 +52,10 @@ export const router = createBrowserRouter([
           { path: 'campaigns', loader: campaignsLoader, element: <Campaigns /> },
           { path: 'creatives', loader: creativesLoader, element: <Creatives /> },
           { path: 'creatives/videos', loader: videosLoader, element: <Videos /> },
+          { path: 'creatives/audio', loader: audioLoader, element: <Audio /> },
           { path: 'analytics', loader: analyticsLoader, element: <Analytics /> },
           { path: 'analytics/video', loader: videoAnalyticsLoader, element: <VideoAnalytics /> },
+          { path: 'analytics/audio', loader: audioAnalyticsLoader, element: <AudioAnalytics /> },
           { path: 'review', id: 'review', loader: reviewLoader, element: <Review /> },
           { path: 'advertisers', loader: advertisersLoader, element: <Advertisers /> },
           { path: 'domains', loader: domainsLoader, element: <Domains /> },
