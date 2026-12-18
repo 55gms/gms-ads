@@ -35,7 +35,7 @@ videoRouter.get(
   perKey(120),
   asyncHandler(async (_req, res) => {
     res.set('Cache-Control', 'private, max-age=60');
-    res.json({ enabled: config.video.enabled, providers: config.video.enabled ? await publicProviderConfig() : [] });
+    res.json({ enabled: config.video.enabled, audio: config.video.enabled && config.audio.enabled, providers: config.video.enabled ? await publicProviderConfig() : [] });
   })
 );
 

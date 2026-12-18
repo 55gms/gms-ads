@@ -6,9 +6,9 @@ import { HttpError } from '../middleware/auth.js';
 import { invalidateVideoCache } from './video/sessions.js';
 
 const CACHE_MS = 30_000;
-const CPM_KEYS = ['banner', 'video_embedded', 'video_fullscreen', 'video_rewarded'];
+const CPM_KEYS = ['banner', 'video_embedded', 'video_fullscreen', 'video_rewarded', 'audio'];
 // Used only if the 005 seed row is missing.
-const DEFAULT_PRICING = { banner: 200, video_embedded: 600, video_fullscreen: 800, video_rewarded: 1000, paidShare: 100 };
+const DEFAULT_PRICING = { banner: 200, video_embedded: 600, video_fullscreen: 800, video_rewarded: 1000, audio: 500, paidShare: 100 };
 
 // --- Pricing -----------------------------------------------------------------
 
@@ -60,7 +60,7 @@ const surfaceCap = (impressions, cpm) => impressions > 0n
   : null;
 
 // For each paid campaign that may serve now: per surface (banner manifest,
-// video snapshot), how many impressions it can still buy and the cents behind
+// video snapshot, audio, which shares the video snapshot), how many impressions it can still buy and the cents behind
 // them; null where it cannot serve. An org's balance is split across its
 // campaigns in proportion to their remaining budgets, and a campaign on both
 // surfaces gets half on each, so every cap together never costs more than the
@@ -85,7 +85,13 @@ export async function paidServingState() {
               SELECT 1 FROM campaign_creatives cc JOIN creatives cr ON cr.id = cc.creative_id
                 JOIN video_assets a ON a.creative_id = cr.id
                WHERE cc.campaign_id = c.id AND cr.org_id = c.org_id AND cr.kind = 'video'
-                 AND cr.status = 'active' AND cr.review_status = 'approved' AND a.status = 'ready') AS on_video
+                 AND cr.status = 'active' AND cr.review_status = 'approved' AND a.status = 'ready') AS on_video,
+            -- Audio campaigns are audio-only (campaigns_audio_alone_check).
+            'audio' = ANY(c.formats) AND EXISTS (
+              SELECT 1 FROM campaign_creatives cc JOIN creatives cr ON cr.id = cc.creative_id
+                JOIN audio_assets a ON a.creative_id = cr.id
+               WHERE cc.campaign_id = c.id AND cr.org_id = c.org_id AND cr.kind = 'audio'
+                 AND cr.status = 'active' AND cr.review_status = 'approved' AND a.status = 'ready') AS on_audio
        FROM campaigns c
        JOIN reserved r ON r.id = c.id JOIN advertiser_orgs o ON o.id = c.org_id
        LEFT JOIN (SELECT campaign_id, -sum(amount_cents) AS spent_today FROM credit_ledger
@@ -104,7 +110,7 @@ export async function paidServingState() {
     const pending = BigInt(r.pending_units);
     r.remaining = (BigInt(r.budget_cents) - BigInt(r.spent_cents)) * 1000n - pending;
     r.daily = r.daily_budget_cents == null ? r.remaining : (BigInt(r.daily_budget_cents) - BigInt(r.spent_today)) * 1000n - pending;
-    if ((!r.on_banner && !r.on_video) || r.remaining <= 0n || r.daily <= 0n) continue;
+    if ((!r.on_banner && !r.on_video && !r.on_audio) || r.remaining <= 0n || r.daily <= 0n) continue;
     if (!byOrg.has(r.org_id)) byOrg.set(r.org_id, []);
     byOrg.get(r.org_id).push(r);
   }
@@ -120,10 +126,15 @@ export async function paidServingState() {
       const ceiling = c.remaining < c.daily ? c.remaining : c.daily;
       const cpm = BigInt(c.cpm_cents);
       const impressions = (share < ceiling ? share : ceiling) / cpm;
+      if (c.on_audio) {
+        const audio = surfaceCap(impressions, cpm);
+        if (audio) state.set(c.id, { banner: null, video: null, audio });
+        continue;
+      }
       const videoCount = c.on_video ? (c.on_banner ? impressions / 2n : impressions) : 0n;
       const video = surfaceCap(videoCount, cpm);
       const banner = surfaceCap(impressions - videoCount, cpm);
-      if (banner || video) state.set(c.id, { banner, video });
+      if (banner || video) state.set(c.id, { banner, video, audio: null });
     }
   }
   return state;

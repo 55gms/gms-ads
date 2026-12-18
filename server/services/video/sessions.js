@@ -13,6 +13,7 @@ import { isUuid } from '../../../shared/validators.js';
 import { config } from '../../config.js';
 import { query, tx } from '../../db/pool.js';
 import { HttpError } from '../../middleware/auth.js';
+import { COMPANION_COLUMNS, COMPANION_JOIN, audioUrlFor, presentCompanion } from '../audio.js';
 import { getPricing, paidServingState, weightsFor } from '../paid.js';
 import { playbackFor } from './assets.js';
 import { FORMATS, applyEvent, grantDecision, playbackPolicy } from './policy.js';
@@ -22,6 +23,10 @@ const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
 const VIEWER_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const CACHE_MS = 30_000;
 const EXTERNAL_PROVIDERS = ['google_h5', 'vast'];
+const SERVED_FORMATS = `ARRAY['video_embedded', 'video_fullscreen', 'video_rewarded', 'audio']::text[]`;
+// A listener hears at most one audio ad per this many minutes, whatever the
+// player asks for. The player itself waits 15 minutes of music.
+const AUDIO_SPACING_MINUTES = 14;
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const bad = (message) => new HttpError(400, 'invalid_request', message);
@@ -48,13 +53,13 @@ const CAMPAIGN_COLUMNS = `id, name, weight, starts_at, ends_at, click_url, targe
 async function loadPaid() {
   if (!config.advertiser.enabled) return null;
   const [state, pricing] = await Promise.all([paidServingState(), getPricing()]);
-  const ids = [...state].filter(([, v]) => v.video).map(([id]) => id);
+  const ids = [...state].filter(([, v]) => v.video || v.audio).map(([id]) => id);
   if (!ids.length) return { state, pricing, campaigns: [], creatives: [] };
-  const [campaigns, creatives] = await Promise.all([
+  const [campaigns, creatives, audio] = await Promise.all([
     query(
       `SELECT ${CAMPAIGN_COLUMNS}
          FROM campaigns
-        WHERE id = ANY($1::uuid[]) AND formats && ARRAY['video_embedded', 'video_fullscreen', 'video_rewarded']::text[]`,
+        WHERE id = ANY($1::uuid[]) AND formats && ${SERVED_FORMATS}`,
       [ids]
     ),
     query(
@@ -65,23 +70,40 @@ async function loadPaid() {
           AND cr.kind = 'video' AND cr.status = 'active' AND cr.review_status = 'approved' AND a.status = 'ready'`,
       [ids]
     ),
+    query(
+      `SELECT ${AUDIO_CREATIVE_COLUMNS}, cc.campaign_id
+         FROM campaign_creatives cc JOIN creatives cr ON cr.id = cc.creative_id JOIN campaigns c ON c.id = cc.campaign_id
+         JOIN audio_assets a ON a.creative_id = cr.id ${COMPANION_JOIN}
+        WHERE cc.campaign_id = ANY($1::uuid[]) AND cr.org_id = c.org_id
+          AND cr.kind = 'audio' AND cr.status = 'active' AND cr.review_status = 'approved' AND a.status = 'ready'`,
+      [ids]
+    ),
   ]);
-  return { state, pricing, campaigns: campaigns.rows, creatives: creatives.rows };
+  return { state, pricing, campaigns: campaigns.rows, creatives: [...creatives.rows, ...audio.rows.map(audioCandidate)] };
 }
 
+// Audio creatives look like video ones to selection: placements ['audio'].
+const AUDIO_CREATIVE_COLUMNS = `cr.id, cr.title, a.creative_id, a.file_name, a.duration_seconds, ${COMPANION_COLUMNS}`;
+const audioCandidate = (row) => ({ ...row, kind: 'audio', placements: ['audio'] });
+
 async function loadCandidates() {
-  const [campaigns, creatives, targets, usage, blocked, providers, paid] = await Promise.all([
+  const [campaigns, creatives, audio, targets, usage, blocked, providers, paid] = await Promise.all([
     query(
       `SELECT id, name, weight, starts_at, ends_at, click_url, targeting_mode, total_impression_cap, daily_impression_cap,
               formats, skip_after_seconds, reward_watch_percent, premium_skip_seconds
          FROM campaigns
         WHERE status = 'active' AND (ends_at IS NULL OR ends_at > now())
-          AND formats && ARRAY['video_embedded', 'video_fullscreen', 'video_rewarded']::text[] AND org_id IS NULL`
+          AND formats && ${SERVED_FORMATS} AND org_id IS NULL`
     ),
     query(
       `SELECT cr.id, cr.campaign_id, cr.title, a.*
          FROM creatives cr JOIN video_assets a ON a.creative_id = cr.id
         WHERE cr.kind = 'video' AND cr.status = 'active' AND a.status = 'ready' AND cr.campaign_id IS NOT NULL`
+    ),
+    query(
+      `SELECT ${AUDIO_CREATIVE_COLUMNS}, cr.campaign_id
+         FROM creatives cr JOIN audio_assets a ON a.creative_id = cr.id ${COMPANION_JOIN}
+        WHERE cr.kind = 'audio' AND cr.status = 'active' AND a.status = 'ready' AND cr.campaign_id IS NOT NULL AND cr.org_id IS NULL`
     ),
     query('SELECT cd.campaign_id, d.hostname FROM campaign_domains cd JOIN domains d ON d.id = cd.domain_id'),
     // Budgets count viewable image impressions plus video starts.
@@ -109,19 +131,23 @@ async function loadCandidates() {
     targeting: { mode: c.targeting_mode, domains: targets.rows.filter((t) => t.campaign_id === c.id).map((t) => t.hostname) },
     creatives: creativeRows.filter((cr) => cr.campaign_id === c.id),
   });
+  const houseCreatives = [...creatives.rows, ...audio.rows.map(audioCandidate)];
   let list = campaigns.rows.map((c) =>
-    toCandidate(c, { total: c.total_impression_cap, daily: c.daily_impression_cap, usedTotal: used.get(c.id)?.total || 0, usedToday: used.get(c.id)?.today || 0 }, creatives.rows)
+    toCandidate(c, { total: c.total_impression_cap, daily: c.daily_impression_cap, usedTotal: used.get(c.id)?.total || 0, usedToday: used.get(c.id)?.today || 0 }, houseCreatives)
   );
   if (paid && paid.campaigns.length) {
     // A paid campaign's cap is the impressions its spendable cents buy; the
     // existing remainingFor + startedSince keep it inside that between reloads.
+    // Audio campaigns spend from their audio surface, the rest from video.
+    const surface = (c) => paid.state.get(c.id)[c.formats.includes('audio') ? 'audio' : 'video'];
     const paidList = paid.campaigns
-      .map((c) => toCandidate(c, { total: paid.state.get(c.id).video.impressionsLeft, daily: null, usedTotal: 0, usedToday: 0 }, paid.creatives))
+      .filter((c) => surface(c))
+      .map((c) => toCandidate(c, { total: surface(c).impressionsLeft, daily: null, usedTotal: 0, usedToday: 0 }, paid.creatives))
       .filter((c) => c.creatives.length > 0);
     const weights = weightsFor(
       {
         house: list.filter((c) => c.creatives.length > 0).map((c) => ({ id: c.id, weight: c.weight })),
-        paid: paidList.map((c) => ({ id: c.id, cents: paid.state.get(c.id).video.cents })),
+        paid: paidList.map((c) => ({ id: c.id, cents: surface(c).cents })),
       },
       paid.pricing.paidShare
     );
@@ -213,6 +239,17 @@ async function checkViewerLimits(viewerKey, format) {
   if (rows[0].open >= config.video.maxOpenSessions) throw new HttpError(429, 'too_many_open', 'Finish or close the ads already open first.');
 }
 
+// True when this listener started an audio ad within the spacing window.
+// Sessions that never started (a failed load) do not count.
+async function audioTooSoon(viewerKey) {
+  const { rowCount } = await query(
+    `SELECT 1 FROM ad_sessions WHERE viewer_key = $1 AND format = 'audio' AND state <> 'created'
+        AND created_at > now() - make_interval(mins => $2) LIMIT 1`,
+    [viewerKey, AUDIO_SPACING_MINUTES]
+  );
+  return rowCount > 0;
+}
+
 // Google may only run on sites its AdSense account is approved for, so an
 // empty list means nowhere. Other providers are not tied to a site.
 function providerServesDomain(provider, domain) {
@@ -275,10 +312,20 @@ export async function availability(body, siteKey) {
 export async function createSession(body, siteKey) {
   if (!config.video.enabled) throw new HttpError(503, 'video_disabled', 'Video ads are switched off');
   const req = readRequest(body, siteKey);
+  const audio = req.format === 'audio';
+  if (audio) {
+    if (!config.audio.enabled) return { fill: false, reason: 'disabled', fallbacks: [] };
+    // Premium listeners never get audio ads. The edge vouches for this flag.
+    if (req.premium) return { fill: false, reason: 'premium', fallbacks: [] };
+  }
   const snapshot = await candidates();
   const statKey = { provider: req.provider === 'auto' ? 'first_party' : req.provider, format: req.format, game_id: req.gameId, domain: req.domain };
   if (hostMatchesAny(snapshot.blocked, req.domain)) return { fill: false, reason: 'domain_off', fallbacks: [] };
   await checkViewerLimits(req.viewerKey, req.format);
+  if (audio && (await audioTooSoon(req.viewerKey))) {
+    await bumpStats({ query }, statKey, ['requests']);
+    return { fill: false, reason: 'too_soon', fallbacks: [] };
+  }
 
   if (req.provider !== 'auto') {
     // A provider-backed session only records what the provider reports.
@@ -300,7 +347,7 @@ export async function createSession(body, siteKey) {
   const { campaign, creative } = pick;
   const duration = Number(creative.duration_seconds);
   const policy = playbackPolicy({ format: req.format, premium: req.premium, durationSeconds: duration, campaign: campaign.policy });
-  const sources = await playbackFor(creative);
+  const sources = audio ? null : await playbackFor(creative);
   const result = await tx(async (db) => {
     const { token, session } = await insertSession(db, {
       ...req,
@@ -324,17 +371,28 @@ export async function createSession(body, siteKey) {
     format: req.format,
     expiresAt: result.session.expires_at,
     premium: req.premium,
-    ad: {
-      advertiser: campaign.name,
-      title: creative.title || '',
-      durationSeconds: duration,
-      width: creative.width,
-      height: creative.height,
-      poster: sources.poster,
-      mp4: sources.mp4,
-      hls: sources.hls,
-      hasClickThrough: Boolean(campaign.clickUrl),
-    },
+    ad: audio
+      ? {
+          kind: 'audio',
+          advertiser: campaign.name,
+          title: creative.title || '',
+          durationSeconds: duration,
+          src: audioUrlFor(creative),
+          companion: presentCompanion(creative),
+          // Without a companion there is nothing to click.
+          hasClickThrough: Boolean(campaign.clickUrl && creative.companion_id),
+        }
+      : {
+          advertiser: campaign.name,
+          title: creative.title || '',
+          durationSeconds: duration,
+          width: creative.width,
+          height: creative.height,
+          poster: sources.poster,
+          mp4: sources.mp4,
+          hls: sources.hls,
+          hasClickThrough: Boolean(campaign.clickUrl),
+        },
     policy,
   };
 }

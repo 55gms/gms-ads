@@ -3,7 +3,7 @@
 // writes back whatever they return. Nothing here trusts client timing; every
 // check is against server time since the start event was received.
 
-export const FORMATS = ['video_embedded', 'video_fullscreen', 'video_rewarded'];
+export const FORMATS = ['video_embedded', 'video_fullscreen', 'video_rewarded', 'audio'];
 export const MILESTONES = ['impression', 'start', 'q1', 'midpoint', 'q3', 'complete'];
 const QUARTILE_SHARE = { q1: 0.25, midpoint: 0.5, q3: 0.75, complete: 1 };
 
@@ -21,7 +21,9 @@ export const isProviderSession = (session) => EXTERNAL.has(session.provider);
 // - Rewarded, verified Premium viewer: skippable after premium_skip_seconds
 //   (default 5s) and the skip still earns the reward.
 // External providers bring their own rules, so nothing is set for them here.
+// - Audio (between songs in 55GMS Music): never skippable, no reward.
 export function playbackPolicy({ format, premium, durationSeconds, campaign = {} }) {
+  if (format === 'audio') return { skipAfterSeconds: null, requiredSeconds: null, rewardOnSkip: false };
   const duration = Number(durationSeconds) || 0;
   if (format !== 'video_rewarded') {
     const skip = campaign.skip_after_seconds;
@@ -124,6 +126,12 @@ export function applyEvent(session, event, now = Date.now()) {
     case 'error':
       if (TERMINAL.has(session.state)) return ok({}, []);
       return ok({ state: 'error', ended_at: nowDate }, ['errors']);
+
+    // The listener muted an audio ad. Recorded once, never counted.
+    case 'mute':
+      if (seen.has('mute')) return ok({}, []);
+      seen.add('mute');
+      return ok({ milestones: [...seen] }, []);
 
     case 'click':
       if (seen.has('click')) return ok({}, []);
