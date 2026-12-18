@@ -49,7 +49,7 @@ function validLimits(c) {
   }
   if ((c.budget_cents ?? 0) < (c.spent_cents ?? 0)) v.fail('budgetCents', 'The total budget cannot be lower than the amount already spent.');
   if (c.review_status === 'approved') {
-    if (!(c.budget_cents >= 1000)) v.fail('budgetCents', 'Set a total budget of at least $10.');
+    if (!(c.budget_cents >= 500)) v.fail('budgetCents', 'Set a total budget of at least $5.');
     if (c.daily_budget_cents != null && c.daily_budget_cents < 100) v.fail('dailyBudgetCents', 'Set a daily budget of at least $1.');
   }
 }

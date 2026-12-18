@@ -17,7 +17,7 @@ export default function Billing() {
   const success = params.get('topup') === 'success';
   const { revalidate } = useRevalidator();
   const [arrivalBalance] = useState(org.balance_cents);
-  const [amount, setAmount] = useState('25');
+  const [amount, setAmount] = useState('10');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [cursors, setCursors] = useState([]);
