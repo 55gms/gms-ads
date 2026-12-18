@@ -4,12 +4,13 @@
 // providers the ad server lists are tried in priority order.
 
 import { event as bridgeEvent, frameOrigins, isSlug, outcome, readRequest, response } from '../bridge.js';
+import { audioBreak } from './audio.js';
 import { createClient } from './client.js';
 import { googleInterstitial, googleRewarded } from './google.js';
 import { askConsent, createPlayer, openModal } from './player.js';
 import { loadVast, vastTracker } from './vast.js';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 
 export function createHost(base) {
   const client = createClient(base);
@@ -294,5 +295,8 @@ export function createHost(base) {
     (pending || []).forEach(onMessage);
   }
 
-  return { show, available, renderSlot, attachBridge, version: VERSION };
+  // An audio ad between songs, through the music player's own <audio>.
+  const audio = (options) => audioBreak(client, options);
+
+  return { show, available, renderSlot, attachBridge, audioBreak: audio, version: VERSION };
 }
