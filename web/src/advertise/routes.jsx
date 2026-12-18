@@ -12,11 +12,12 @@ import Billing from './pages/Billing.jsx';
 import Reports from './pages/Reports.jsx';
 import Team from './pages/Team.jsx';
 import OrgSettings from './pages/OrgSettings.jsx';
-import SignIn from './pages/SignIn.jsx';
+import Landing from './pages/Landing.jsx';
 import { advertiserApi, advertiserLoader } from './session.js';
 
 export const advertiseRoutes = [
-  { path: '/advertise/login', element: <SignIn /> },
+  { path: '/advertise/start', element: <Landing /> },
+  { path: '/advertise/login', element: <Landing /> },
   { path: '/advertise/policy', element: <Policy /> },
   {
     path: '/advertise/invite/:token',
