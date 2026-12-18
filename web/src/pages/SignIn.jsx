@@ -38,6 +38,10 @@ export function SignIn() {
           Continue with Authometry
         </a>
         <p className="mt-4 copy-13 text-gray-700">New accounts need approval from an owner before they can open the dashboard.</p>
+        <div className="mt-6 border-t border-gray-400 pt-5 copy-14">
+          <p className="text-gray-900">Want to advertise on 55GMS?</p>
+          <a className="mt-1 inline-block font-medium text-blue-text underline" href="/advertise/start">Sign in with your 55GMS account</a>
+        </div>
       </div>
     </main>
   );

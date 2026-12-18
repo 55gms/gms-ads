@@ -23,6 +23,26 @@ async function readPricing() {
   return getPricing();
 }
 
+// What the public landing page (/advertise/start) shows before anyone signs
+// in. It answers even while the portal is off, so the page can say so.
+export const advertiserPublicRouter = Router();
+
+advertiserPublicRouter.get(
+  '/',
+  adminLimiter,
+  asyncHandler(async (_req, res) => {
+    const enabled = config.advertiser.enabled;
+    const pricing = enabled ? await readPricing() : null;
+    res.set('Cache-Control', 'public, max-age=60');
+    res.json({
+      enabled,
+      pricing: pricing && { banner: pricing.banner, video_embedded: pricing.video_embedded, video_fullscreen: pricing.video_fullscreen, video_rewarded: pricing.video_rewarded },
+      video: enabled && config.video.enabled,
+      minTopUpCents: TOP_UP_MIN,
+    });
+  })
+);
+
 export const advertiserRouter = Router();
 
 advertiserRouter.use(requirePortal, adminLimiter, requireUser, requireAdvertiser, csrf);

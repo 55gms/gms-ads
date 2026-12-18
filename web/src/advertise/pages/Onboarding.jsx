@@ -27,7 +27,7 @@ export default function Onboarding() {
     }
   }
   return <div className="mx-auto max-w-xl">
-    <PageHeader title="Create your organization" description="Your team will share its campaigns, creative library, and credit balance." />
+    <PageHeader title={<><span className="mb-2 block copy-13 font-medium text-blue-text">Step 2 of 4</span>Create your organization</>} description="This is the business, game, or channel you are advertising. Your team will share its campaigns, creative library, and credit balance. Next you will add credit and launch a campaign." />
     <Card><form onSubmit={submit} className="grid gap-5">
       <Field label="Organization name" error={fields.name}>{(props) => <Input {...props} autoComplete="organization" name="name" required maxLength={80} />}</Field>
       <Field label="Website" error={fields.website}>{(props) => <Input {...props} type="url" name="website" placeholder="https://" required />}</Field>

@@ -3,7 +3,7 @@ import { PageHeader } from '../../ui/Misc.jsx';
 
 export default function Policy() {
   return <main className="mx-auto max-w-2xl px-5 py-8">
-    <Link to="/advertise" className="copy-14 text-blue-text">55GMS Ads</Link>
+    <Link to="/advertise/start" className="copy-14 text-blue-text">55GMS Ads</Link>
     <PageHeader title="Advertising policy" />
     <div className="space-y-6 copy-14">
       <section><h2 className="mb-2 heading-16">Audience and content</h2>

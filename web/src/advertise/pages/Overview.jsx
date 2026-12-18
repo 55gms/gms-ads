@@ -1,3 +1,4 @@
+import { Check } from 'lucide-react';
 import { Link } from 'react-router';
 import { num, pct } from '../../lib/format.js';
 import { rangeParams, resolveRange } from '../../lib/range.js';
@@ -5,6 +6,28 @@ import { Button } from '../../ui/Button.jsx';
 import { Card, PageHeader, StatCard } from '../../ui/Misc.jsx';
 import { dollars, useOrg, useOrgApi } from '../session.js';
 import { useRead } from '../useRead.js';
+
+// Shown until the organization has a campaign that was approved: the rest of
+// the onboarding that started on /advertise/start.
+function GettingStarted({ org, campaigns }) {
+  const q = '?org=' + org.id;
+  const steps = [
+    ['Add credit', 'Campaigns spend from your balance.', org.balance_cents > 0, '/advertise/billing' + q, 'Add credit'],
+    ['Create a campaign', 'Upload a banner or video, set a link and a budget, and submit it.', campaigns.length > 0, '/advertise/campaigns/new' + q, 'New campaign'],
+    ['Get approved', 'We review every creative and link before it serves. Your campaign starts as soon as it is approved.', campaigns.some((c) => c.review_status === 'approved'), null],
+  ];
+  return <Card title="Get your first ad running" className="mb-6">
+    <ol className="grid gap-4">
+      {steps.map(([title, body, done, to, action]) => <li key={title} className="flex items-start gap-3">
+        <span className={'mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border ' + (done ? 'border-gray-1000 bg-gray-1000 text-background-100' : 'border-gray-500')}>
+          {done && <Check size={14} strokeWidth={2} aria-label="Done" />}
+        </span>
+        <div className="min-w-0 flex-1"><p className={'font-medium' + (done ? ' text-gray-900 line-through' : '')}>{title}</p><p className="copy-13 text-gray-900">{body}</p></div>
+        {!done && to && <Button as={Link} size="sm" to={to}>{action}</Button>}
+      </li>)}
+    </ol>
+  </Card>;
+}
 
 function reportPath(preset) {
   return '/stats?' + new URLSearchParams(rangeParams(resolveRange({ preset })));
@@ -24,6 +47,7 @@ export default function Overview() {
   return <>
     <PageHeader title="Overview" description={org.name} />
     {error && <p role="alert" className="mb-4 text-red-text">{error}</p>}
+    {campaigns.data && !campaigns.data.campaigns.some((c) => c.review_status === 'approved') && <GettingStarted org={org} campaigns={campaigns.data.campaigns} />}
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <StatCard label="Available balance" value={org.balance_cents} format={dollars} exact={dollars(org.balance_cents)} />
       <StatCard label="Spend today" loading={!today.data} value={today.data?.totals.spendCents} format={dollars} />
