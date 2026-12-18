@@ -385,8 +385,28 @@ export function createAdsRouter(options = {}) {
     return entry;
   }
 
-  async function handleMedia(req, res, name) {
-    if (!MEDIA_RE.test(name) || !servable(name)) return send(res, 404, { error: 'not found' });
+  // The session and Safari's range requests can land on different workers.
+  // Sign only the filename and expiry, using a key shared by the cluster.
+  function mediaSignature(name, until) {
+    return crypto.createHmac('sha256', opts.apiKey).update(`audio-media:${name}:${until}`).digest('base64url');
+  }
+
+  function sessionUrl(name) {
+    allowSessionMedia(name);
+    const until = opts.now() + SESSION_MEDIA_MS;
+    return `${opts.mountPath}/m/${name}?until=${until}&sig=${mediaSignature(name, until)}`;
+  }
+
+  function signedMedia(name, params) {
+    const until = Number(params.get('until'));
+    if (!opts.apiKey || !Number.isSafeInteger(until) || until <= opts.now()) return false;
+    const given = Buffer.from(params.get('sig') || '');
+    const expected = Buffer.from(mediaSignature(name, until));
+    return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+  }
+
+  async function handleMedia(req, res, name, params) {
+    if (!MEDIA_RE.test(name) || (!servable(name) && !signedMedia(name, params))) return send(res, 404, { error: 'not found' });
     const audio = isAudioName(name);
     const negotiable = !audio && !/\.(webp|gif)$/.test(name);
     const file = await loadMedia(name, negotiable && /\bimage\/webp\b/.test(req.headers.accept || ''));
@@ -838,13 +858,11 @@ export function createAdsRouter(options = {}) {
   function localizeAudio(ad) {
     const name = mediaName(ad.src);
     if (!name || !isAudioName(name)) return false;
-    allowSessionMedia(name);
-    ad.src = `${opts.mountPath}/m/${name}`;
+    ad.src = sessionUrl(name);
     if (ad.companion) {
       const image = mediaName(ad.companion.imageUrl);
       if (image) {
-        allowSessionMedia(image);
-        ad.companion.imageUrl = `${opts.mountPath}/m/${image}`;
+        ad.companion.imageUrl = sessionUrl(image);
       } else {
         ad.companion = null;
       }
@@ -959,7 +977,7 @@ export function createAdsRouter(options = {}) {
         return;
       }
       if (route.startsWith('/m/') && (req.method === 'GET' || req.method === 'HEAD')) {
-        if (!limited('media')) handleMedia(req, res, route.slice(3)).catch(() => send(res, 502, { error: 'image unavailable' }));
+        if (!limited('media')) handleMedia(req, res, route.slice(3), url.searchParams).catch(() => send(res, 502, { error: 'image unavailable' }));
         return;
       }
       if (route.startsWith('/c/') && (req.method === 'GET' || req.method === 'HEAD')) {
