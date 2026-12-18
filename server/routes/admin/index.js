@@ -6,6 +6,7 @@ import { query } from '../../db/pool.js';
 import { asyncHandler, csrf, requireActive, requireStaff, requireUser, writersOnly } from '../../middleware/auth.js';
 import { adminLimiter } from '../../middleware/rateLimit.js';
 import { advertisersRouter } from './advertisers.js';
+import { audioRouter } from './audio.js';
 import { reviewRouter } from './review.js';
 import { campaignsRouter } from './campaigns.js';
 import { creativesRouter } from './creatives.js';
@@ -37,6 +38,10 @@ adminRouter.get('/me', (req, res) => {
         maxUploadBytes: config.video.maxUploadBytes,
         maxDurationSeconds: config.video.maxDurationSeconds,
         externalHosts: config.video.externalHosts,
+      },
+      audio: {
+        enabled: config.audio.enabled,
+        maxUploadBytes: config.audio.maxUploadBytes,
       },
     },
   });
@@ -72,6 +77,7 @@ adminRouter.use('/campaigns', campaignsRouter);
 adminRouter.use('/creatives', creativesRouter);
 adminRouter.use('/domains', domainsRouter);
 adminRouter.use('/videos', videosRouter);
+adminRouter.use('/audio', audioRouter);
 adminRouter.use('/providers', providersRouter);
 adminRouter.use('/stats/video', videoStatsRouter);
 adminRouter.use('/stats', statsRouter);
