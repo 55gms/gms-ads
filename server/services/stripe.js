@@ -12,8 +12,8 @@ import { invalidateVideoCache } from './video/sessions.js';
 // this, and webhook events for untagged objects are ignored.
 const APP = 'gms-ads';
 const PRODUCT_NAME = '55GMS Ads credits';
-export const TOP_UP_PRESETS = [2500, 5000, 10000, 25000];
-export const TOP_UP_MIN = 1000;
+export const TOP_UP_PRESETS = [500, 1000, 2500, 5000];
+export const TOP_UP_MIN = 500;
 export const TOP_UP_MAX = 500000;
 
 let client = null;
