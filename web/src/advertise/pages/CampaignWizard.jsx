@@ -157,7 +157,7 @@ function Editor({ campaign, creativeData, siteData, refreshLibrary }) {
         </>}
         {step === 3 && <>
           <div className="grid max-w-xl gap-4 sm:grid-cols-2">
-            <Field label="Lifetime budget" hint="At least $10 to submit for review.">{(props) => <Input {...props} prefix="$" type="number" step="0.01" min={Math.max(10, Number(campaign?.spent_cents || 0) / 100)} required value={form.budget} onChange={(event) => set('budget', event.target.value)} />}</Field>
+            <Field label="Lifetime budget" hint="At least $5 to submit for review.">{(props) => <Input {...props} prefix="$" type="number" step="0.01" min={Math.max(5, Number(campaign?.spent_cents || 0) / 100)} required value={form.budget} onChange={(event) => set('budget', event.target.value)} />}</Field>
             <Field label="Daily budget" optional hint="At least $1, up to the lifetime budget.">{(props) => <Input {...props} prefix="$" type="number" step="0.01" min="1" max={form.budget || undefined} value={form.daily} onChange={(event) => set('daily', event.target.value)} />}</Field>
           </div>
           <p role="status" className="copy-14">{estimateText || (needsEstimate && !estimate.error ? 'Estimating delivery…' : '')}</p>

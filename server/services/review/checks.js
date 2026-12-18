@@ -65,7 +65,7 @@ export function checkCampaignForSubmit(campaign, creatives) {
   const problems = [];
   if (!campaign.name?.trim()) problems.push('Enter a campaign name.');
   if (!campaign.click_url) problems.push('Enter an HTTPS click URL.');
-  if (!(campaign.budget_cents >= 1000)) problems.push('Set a total budget of at least $10.');
+  if (!(campaign.budget_cents >= 500)) problems.push('Set a total budget of at least $5.');
   if (campaign.daily_budget_cents != null && (campaign.daily_budget_cents < 100 || campaign.daily_budget_cents > campaign.budget_cents)) {
     problems.push('Set a daily budget of at least $1 and no more than the total budget.');
   }
