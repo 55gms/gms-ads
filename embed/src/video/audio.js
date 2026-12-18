@@ -28,12 +28,14 @@ export function audioBreak(client, options) {
     if (settled) return;
     settled = true;
     cleanup();
+    if (ev && outcome === 'error') element.pause();
     onState(null);
-    const flushed = ev ? (last ? ev.push(last) : Promise.resolve()).then(() => ev.done()) : Promise.resolve();
-    flushed.then(
-      () => finish(outcome),
-      () => finish(outcome)
-    );
+    // Tracking can finish in the background even if the network goes away.
+    if (ev) {
+      if (last) ev.push(last);
+      ev.done().catch(() => {});
+    }
+    finish(outcome);
   }
 
   function abort() {
@@ -67,7 +69,7 @@ export function audioBreak(client, options) {
       return end(reason);
     }
     play(s);
-  });
+  }).catch(() => end('error'));
 
   function play(s) {
     ev = client.events(s.token);
@@ -88,10 +90,23 @@ export function audioBreak(client, options) {
     };
 
     const startTimer = setTimeout(() => end('error', 'error'), START_TIMEOUT_MS);
+    let watch;
+    let position = 0;
+    function watchProgress() {
+      clearTimeout(watch);
+      if (!element.paused) watch = setTimeout(() => end('error', 'error'), START_TIMEOUT_MS);
+    }
     const handlers = {
+      pause() {
+        clearTimeout(watch);
+      },
+      play() {
+        if (started) watchProgress();
+      },
       playing() {
         if (started) return;
         started = true;
+        watchProgress();
         clearTimeout(startTimer);
         ev.push('impression');
         ev.push('start', 0);
@@ -99,6 +114,10 @@ export function audioBreak(client, options) {
       },
       timeupdate() {
         if (!started) return;
+        if (element.currentTime > position) {
+          position = element.currentTime;
+          watchProgress();
+        }
         state();
         const total = Number.isFinite(element.duration) && element.duration > 0 ? element.duration : duration;
         while (next < QUARTILES.length && total > 0 && element.currentTime >= total * QUARTILES[next][0]) {
@@ -123,6 +142,7 @@ export function audioBreak(client, options) {
     };
     cleanup = () => {
       clearTimeout(startTimer);
+      clearTimeout(watch);
       for (const type in handlers) element.removeEventListener(type, handlers[type]);
     };
     for (const type in handlers) element.addEventListener(type, handlers[type]);

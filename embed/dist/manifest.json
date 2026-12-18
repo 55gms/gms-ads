@@ -1,27 +1,27 @@
 {
   "version": "1.4.0",
   "file": "embed/dist/ads.min.js",
-  "bytes": 7030,
-  "gzipBytes": 3117,
-  "integrity": "sha384-xai0n7Y7pR9LR6eGotLr8Rak6O0AM9o7/vTQV2huXwNuai2MKkjpMFXrylfpIyW4",
+  "bytes": 7005,
+  "gzipBytes": 3110,
+  "integrity": "sha384-3cpo4w4yAYKwDessa82cYCxYQ0VY5tj3rrKSEJeyYvrmkUguCnXTENRasTWWF38X",
   "files": {
     "video": {
       "file": "embed/dist/video.min.js",
-      "bytes": 29400,
-      "gzipBytes": 11030,
-      "integrity": "sha384-cvSMxEVihl4Wv3Wa6rO1LS9JWYdYd4YXCAdLT6/O8cDhbjmE6ahvJ0yeacwMmQye"
+      "bytes": 29583,
+      "gzipBytes": 11099,
+      "integrity": "sha384-9x694QlSn80YHdcj3XSoSs8G8iGHDfm7UEMa9KpeblTEdR/qdsgFsyliIk8fy1QZ"
     },
     "ads": {
       "file": "embed/dist/ads.min.js",
-      "bytes": 7030,
-      "gzipBytes": 3117,
-      "integrity": "sha384-xai0n7Y7pR9LR6eGotLr8Rak6O0AM9o7/vTQV2huXwNuai2MKkjpMFXrylfpIyW4"
+      "bytes": 7005,
+      "gzipBytes": 3110,
+      "integrity": "sha384-3cpo4w4yAYKwDessa82cYCxYQ0VY5tj3rrKSEJeyYvrmkUguCnXTENRasTWWF38X"
     },
     "sdk": {
       "file": "embed/dist/sdk.min.js",
       "bytes": 7793,
       "gzipBytes": 3313,
-      "integrity": "sha384-DZp1Cc81OyHk064d+Sz1qlAtUSwLKeLG9lAHlyNFoHbYa9yQfFMuy9UHXwtv13TB"
+      "integrity": "sha384-HQe9OAf5uS6Cx6TV24XFW3NbGdcDuJeNEBu0eCmHm4TWQ/5H3OQLOBqBKu8VxZbe"
     }
   }
 }

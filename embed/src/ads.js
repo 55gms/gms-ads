@@ -7,7 +7,7 @@ import { pickSizes, parseSize } from './sizes.js';
 
 (function (win, doc) {
   if (win.__gmsAds) return;
-  win.__gmsAds = 1;
+  win.__gmsAds = { video: loadVideo };
 
   var script = doc.currentScript;
   var base = ((script && script.getAttribute('data-endpoint')) || '/_ads').replace(/\/+$/, '');
@@ -263,9 +263,6 @@ import { pickSizes, parseSize } from './sizes.js';
     return videoLoad;
   }
 
-  // For page scripts such as a music player: resolves the video host
-  // (audioBreak, show, available), loading video.min.js on first use.
-  win.__gmsAds = win.__gmsAds || { video: loadVideo };
 
   function enqueue(slot) {
     slot.sizes = sizesFor(slot);
