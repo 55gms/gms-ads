@@ -27,7 +27,7 @@ Browsers never talk to the ad server: the edge also serves uploaded images from 
 - **No automated tests.** The brief asked for a `node --test` suite; that was dropped on request, so there is no `npm test`.
 - **The dashboard has not been viewed in a browser.** It builds, lints, and is served in production; layout and motion have not been checked visually, and the Authometry sign-in round trip has not been completed by a person yet.
 - **Self-serve advertisers have not been exercised end to end.** The portal, 55GMS sign-in, Stripe top-ups, and the billing sweep build and lint, but no one has signed in, paid, or been charged yet. The flag is off in production.
-- **Audio ads have not been exercised end to end.** Uploads (ffmpeg normalization), audio sessions, the edge relay with byte ranges, `audioBreak` in `video.min.js` 1.4.0, and the dashboards build and lint, but no audio ad has been uploaded or played yet. `AUDIO_ADS_ENABLED` is off in production. Design: `docs/superpowers/specs/2026-12-17-audio-ads-design.md`.
+- **Audio ads have not been exercised end to end.** Uploads (ffmpeg normalization), audio sessions, the edge relay with byte ranges, `audioBreak` in `video.min.js` 1.4.0, and the dashboards build and lint, but no audio ad has been uploaded or played yet. Production serving requires `AUDIO_ADS_ENABLED=true` and an eligible campaign. Design: `docs/superpowers/specs/2026-12-17-audio-ads-design.md`.
 - **A development database** `gms-ads-dev-db` exists in Coolify (environment *ads-development*) and is exposed on a public port so it can be reached from a laptop. Make it private again in Coolify when it is not needed.
 
 ## Local development
