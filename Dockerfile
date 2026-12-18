@@ -12,6 +12,8 @@ ENV NODE_ENV=production \
     PORT=3000 \
     MEDIA_DIR=/data/media
 WORKDIR /app
+# ffmpeg normalizes and encodes audio ad uploads.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY server ./server

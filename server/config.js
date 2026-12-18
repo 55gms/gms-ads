@@ -90,6 +90,12 @@ export const config = {
     maxGrantsPerHour: Number(env.REWARD_MAX_GRANTS_PER_HOUR || 30),
     playbackTokenTtlSeconds: Number(env.PLAYBACK_TOKEN_TTL_SECONDS || 2 * 60 * 60),
   },
+  audio: {
+    // Audio ads between songs in 55GMS Music. Off until house audio is ready.
+    enabled: env.AUDIO_ADS_ENABLED === 'true',
+    ffmpegPath: env.FFMPEG_PATH || 'ffmpeg',
+    maxUploadBytes: Number(env.AUDIO_MAX_UPLOAD_BYTES || 20 * 1024 * 1024),
+  },
   bunny: {
     libraryId: env.BUNNY_STREAM_LIBRARY_ID || '',
     apiKey: env.BUNNY_STREAM_API_KEY || '',
